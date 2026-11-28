@@ -6,7 +6,7 @@ from msilib import schema, sequence
 root = Path(__file__).resolve().parents[1]
 dist = root / "build/package"
 db = msi.init_database(str(dist/"Chesscade-Setup.msi"), schema, "Chesscade",
-                       "{E34A9AB8-1EE1-4143-8F13-86B5E813AA46}", "1.9.3", "Chesscade")
+                       "{BDA0E8CF-404D-40D8-BCB5-33FAE5618A96}", "2.0.0", "Chesscade")
 msi.add_data(db, "Property", [("INSTALLLEVEL","1"), ("ARPNOMODIFY","1"), ("LimitUI","1")])
 for table in sequence.tables:
     rows = [row for row in getattr(sequence,table) if row[2] > 0]

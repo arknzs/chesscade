@@ -39,9 +39,9 @@ class Link:
                 return
             with self.peer as peer:
                 peer.settimeout(5)
-                peer.sendall(b"CHESSCADE/7\n")
+                peer.sendall(b"CHESSCADE/8\n")
                 with peer.makefile("rb") as reader:
-                    if reader.readline(32) != b"CHESSCADE/7\n":
+                    if reader.readline(32) != b"CHESSCADE/8\n":
                         raise ValueError("Несовместимая версия игры.")
                     peer.settimeout(None)
                     threading.Thread(target=self._write, daemon=True).start()

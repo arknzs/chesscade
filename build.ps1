@@ -27,17 +27,6 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $latest = Join-Path $PSScriptRoot 'latest'
 $package = Join-Path $PSScriptRoot 'build/package'
-$previous = Join-Path $PSScriptRoot 'build/previous-package'
-if ((Test-Path $previous) -and !(Test-Path $latest)) { [IO.Directory]::Move($previous,$latest) }
-function Clear-PreviousPackage {
-    if (Test-Path -LiteralPath $previous) {
-        foreach ($name in 'Chesscade.exe','Chesscade-Setup.msi') {
-            [IO.File]::Delete((Join-Path $previous $name))
-        }
-        [IO.Directory]::Delete($previous)
-    }
-}
-Clear-PreviousPackage
 $runningExe = Join-Path $latest 'Chesscade.exe'
 $instances = @(Get-Process Chesscade -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $runningExe })
 foreach ($instance in $instances) {
@@ -46,10 +35,5 @@ foreach ($instance in $instances) {
 foreach ($instance in $instances) {
     if (!$instance.WaitForExit(10000)) { throw 'Close Chesscade and rebuild.' }
 }
-if (Test-Path $latest) { [IO.Directory]::Move($latest,$previous) }
-try { [IO.Directory]::Move($package,$latest) } catch {
-    if (Test-Path $previous) { [IO.Directory]::Move($previous,$latest) }
-    throw
-}
-Clear-PreviousPackage
-
+python tools/publish_package.py
+exit $LASTEXITCODE

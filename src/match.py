@@ -7,11 +7,12 @@ MAX_ENERGY = 5
 
 
 class Match:
-    def __init__(self, interval, qte, external, *, bot_loss_limit=None):
+    def __init__(self, interval, qte, external, *, bot_loss_limit=None, undertale=True):
         self.board = chess.Board()
         self.interval = interval
         self.qte = qte
-        self.external = external
+        self.external = external and undertale
+        self.undertale=undertale
         self.bot_loss_limit = bot_loss_limit
         self.charges=[3,3]
         self.ready=[0.,0.]
@@ -19,7 +20,7 @@ class Match:
         self.event = None
         self.serial = 0
         self.history = []
-        self.capture_bosses_seen = set()
+        self.capture_wins=[{},{}]
         self.result = ""
         self.notice = ""
 
@@ -110,10 +111,10 @@ class Match:
             return False
         if self.qte and self.board.is_capture(move):
             piece = chess.PAWN if self.board.is_en_passant(move) else self.board.piece_type_at(move.to_square)
-            if piece in self.capture_bosses_seen:
+            wins=self.capture_wins[self.board.turn].get(piece,0)
+            if wins >= (3 if piece==chess.PAWN else 1):
                 self.challenge("qte", uci)
             else:
-                self.capture_bosses_seen.add(piece)
                 self.challenge("capture_boss", uci)
                 self.event.update(piece=chess.piece_symbol(piece), white=not self.board.turn)
         else:
@@ -130,6 +131,10 @@ class Match:
                 self.result = "Ничья"
             else:
                 self.challenge("mate")
+                if not self.undertale:
+                    checkers=self.board.checkers()
+                    square=move.to_square if move.to_square in checkers else next(iter(checkers))
+                    self.event.update(primal=True,piece=self.board.piece_at(square).symbol().lower(),white=not self.board.turn)
 
     def finish(self, event_id, success):
         if self.result or not self.event or self.event["kind"] in ("offer","survival","duel","arena","maze") or self.event["id"] != event_id:
@@ -143,6 +148,10 @@ class Match:
             else:
                 self.result="Мат · победа " + ("чёрных" if self.board.turn else "белых")
         elif success and event["kind"] in ("qte","capture_boss"):
+            if event["kind"]=="capture_boss":
+                wins=self.capture_wins[self.board.turn]
+                piece=chess.Piece.from_symbol(event["piece"]).piece_type
+                wins[piece]=wins.get(piece,0)+1
             self.commit(chess.Move.from_uci(event["move"]))
         elif not success:
             self.lose_hearts([int(self.board.turn)])

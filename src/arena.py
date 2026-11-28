@@ -85,6 +85,14 @@ class Arena(tk.Canvas):
             self.create_text(w/2, y, text=s, font=("Segoe UI", size, weight), fill=color)
         if self.event["kind"] in ("qte","duel"):
             card_width=min(460,w*.88)
+            tile=54
+            drift=int(elapsed*10)%(2*tile)
+            for row,y0 in enumerate(range(-tile,h+tile,tile)):
+                for col,x0 in enumerate(range(-2*tile,w+tile,tile)):
+                    if (row+col)%2==0:
+                        x=x0+drift
+                        self.create_rectangle(x,y0,x+tile,y0+tile,fill="#18162a",outline="")
+                        self.create_text(x+27,y0+27,text="♞" if row%2 else "♜",fill="#29243e",font=("Segoe UI Symbol",20))
             left, right=(w-card_width)/2,(w+card_width)/2
             top, bottom=h*.23,h*.77
             self.create_rectangle(left,top,right,bottom,fill="#1b1930",outline="#493660")

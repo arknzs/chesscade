@@ -128,6 +128,7 @@ class App:
         self.variants=[tk.BooleanVar(value=True) for _ in TRIAL_NAMES]
         self.circuit=tk.BooleanVar(value=False)
         self.motion=tk.BooleanVar(value=True)
+        self.undertale=tk.BooleanVar(value=True)
         local_data=Path(os.environ["LOCALAPPDATA"])
         profile=local_data/"Chesscade"
         legacy_profile=local_data/"Gambit67"
@@ -152,7 +153,7 @@ class App:
         try:
             prefs=json.loads(self.config_path.read_text(encoding="utf8"))
             if prefs.get("rate") in RATES:self.rate.set(prefs["rate"])
-            for key,var in [("maze",self.circuit),("motion",self.motion),("capture",self.qte),("sprint",self.sprint)]:
+            for key,var in [("maze",self.circuit),("motion",self.motion),("capture",self.qte),("sprint",self.sprint),("undertale",self.undertale)]:
                 if type(prefs.get(key)) is bool:var.set(prefs[key])
             selected=prefs.get("variants")
             if isinstance(selected,list) and any(i in selected for i in range(len(TRIAL_NAMES))):
@@ -354,6 +355,7 @@ class App:
                 ("«Лабиринт» в случайных QTE",self.circuit),
                 ("Ускорение с Shift",self.sprint),
                 ("Анимация фона меню",self.motion),
+                ("Боссы Undertale в партии",self.undertale),
             ]),
             (1,"Варианты совместных QTE",list(zip(TRIAL_NAMES,self.variants))),
         ]:
@@ -378,7 +380,7 @@ class App:
             self.alert("Варианты QTE","Выберите хотя бы одно испытание.")
             return
         self.config_path.parent.mkdir(parents=True,exist_ok=True)
-        self.config_path.write_text(json.dumps(dict(rate=self.rate.get(),capture=self.qte.get(),maze=self.circuit.get(),motion=self.motion.get(),sprint=self.sprint.get(),variants=[i for i,v in enumerate(self.variants) if v.get()])),encoding="utf8")
+        self.config_path.write_text(json.dumps(dict(rate=self.rate.get(),capture=self.qte.get(),maze=self.circuit.get(),motion=self.motion.get(),sprint=self.sprint.get(),undertale=self.undertale.get(),variants=[i for i,v in enumerate(self.variants) if v.get()])),encoding="utf8")
         self.home()
 
     def retry_toggle(self,page,command=None):
@@ -391,6 +393,7 @@ class App:
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
         self.retry_toggle(page)
         trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
+        trials.extend((("primal",piece),"Праймал · "+name) for piece,name in CAPTURE_NAMES.items())
         grid=tk.Frame(page,bg=CARD)
         grid.pack(fill="x")
         for i,(key,name) in enumerate(trials):
@@ -403,13 +406,14 @@ class App:
         back=self.catalog if from_catalog else self.drills
         page=self.page("Бой" if from_catalog else "Практика")
         self.nav.add_command(label="Выбор боя" if from_catalog else "Практика",command=back)
-        if key not in CAPTURE_NAMES and key not in (4,5,PIRATE_PATTERN,KNIGHT_PATTERN):
+        primal=isinstance(key,tuple) and key[0]=="primal"
+        if not primal and key not in CAPTURE_NAMES and key not in (4,5,PIRATE_PATTERN,KNIGHT_PATTERN):
             label(page,name,20,PAPER,True).pack(anchor="center")
         field=tk.Frame(page,bg=INK)
         field.pack(fill="both",expand=True,pady=8)
         button(page,"← К выбору боя" if from_catalog else "← К списку испытаний",back).pack(anchor="center")
-        if key in CAPTURE_NAMES:
-            CaptureArena(field,dict(piece=key,white=random.choice((False,True)),seed=random.randrange(1000000),
+        if primal or key in CAPTURE_NAMES:
+            CaptureArena(field,dict(piece=key[1] if primal else key,primal=primal,white=random.choice((False,True)),seed=random.randrange(1000000),
                                     sprint=self.sprint.get()),lambda ok:self.drill_result(key,name,ok))
             return
         if key in (0,1):
@@ -438,7 +442,7 @@ class App:
                      else model.step(min(.055,dt),directions))
             previous=now
             if key=="maze" and outcome:
-                self.drill_result(key,name,model.scores[1]>model.scores[0])
+                self.drill_result(key,name,model.scores[1]>model.scores[0],scores=model.scores)
             elif key!="maze" and (1 in outcome or model.complete or (key<4 and model.elapsed>=15)):
                 self.drill_result(key,name,1 not in outcome,from_catalog)
             else:
@@ -446,7 +450,7 @@ class App:
                 self.drill_job=self.root.after(30 if isinstance(model,Survival) else 16,tick)
         self.drill_job=self.root.after(16,tick)
 
-    def drill_result(self,key,name,success,from_catalog=False):
+    def drill_result(self,key,name,success,from_catalog=False,scores=None):
         back=self.catalog if from_catalog else self.drills
         page=self.page("Результат")
         self.nav.add_command(label="Выбор боя" if from_catalog else "Практика",command=back)
@@ -454,6 +458,8 @@ class App:
                       highlightbackground="#493660")
         card.place(relx=.5,rely=.5,anchor="center")
         label(card,name,28,PAPER,True).pack(pady=(0,8))
+        if scores is not None:
+            label(card,f"Белые  {scores[1]}  ·  {scores[0]}  Чёрные",14,PAPER,True).pack()
         status=text_block(card,"Победа" if success else "Поражение",14,MINT if success else GOLD)
         status.pack(anchor="center",pady=10)
         restart=lambda:self.run_drill(key,name,from_catalog)
@@ -462,8 +468,9 @@ class App:
             if self.drill_job is not None:
                 self.root.after_cancel(self.drill_job)
                 self.drill_job=None
-            automatic=not success and self.retry.get()
-            status.configure(text="Победа" if success else "Поражение · повтор через секунду" if automatic else "Поражение")
+            tied=scores is not None and scores[0]==scores[1]
+            automatic=not success and not tied and self.retry.get()
+            status.configure(text="Ничья" if tied else "Победа" if success else "Поражение · повтор через секунду" if automatic else "Поражение")
             if automatic:
                 self.drill_job=self.root.after(1000,restart)
         self.retry_toggle(card,toggle)
@@ -479,8 +486,7 @@ class App:
         label(page,"Выбрать бой",24,PAPER,True).pack(anchor="center")
         if note:
             text_block(page,note,12,GOLD).pack(anchor="center")
-        groups=[("Встроенные арены",[("Вертикальный поток",0),("Маятник",1),(PIRATE_TITLE,PIRATE_PATTERN),(KNIGHT_TITLE,KNIGHT_PATTERN)]),
-                ("Undertale Boss Fight",[("Toriel","toriel"),("Papyrus","papyrus"),("Sans","sans"),
+        groups=[("Undertale Boss Fight",[("Toriel","toriel"),("Papyrus","papyrus"),("Sans","sans"),
                  ("Asgore","asgore"),("Undyne","undyne"),("Undyne the Undying","undying"),
                  ("Muffet","muffet"),("Mettaton EX","ex"),("Mettaton NEO","neo"),("Asriel","asriel")])]
         for heading,items in groups:
@@ -597,9 +603,9 @@ class App:
         else:
             self.begin(bool(self.external_path))
 
-    def begin(self,external):
+    def begin(self,external,peer_undertale=True):
         limit=BOT_LOSS_LIMITS[self.level.get()] if self.role=="bot" else None
-        self.game = Match(RATES[self.rate.get()],self.qte.get(),external,bot_loss_limit=limit)
+        self.game = Match(RATES[self.rate.get()],self.qte.get(),external,bot_loss_limit=limit,undertale=self.undertale.get() and peer_undertale)
         self.schedule()
         self.publish()
 
@@ -654,6 +660,11 @@ class App:
         self.move_log=log
 
     def show(self,state):
+        if self.state and (self.state.get("event") or {}).get("kind")=="maze" and not state["event"]:
+            toast=label(self.body,state["notice"],15,MINT,True)
+            toast.configure(bg=CARD,padx=22,pady=14)
+            toast.place(relx=.5,rely=.13,anchor="center")
+            toast.after(3200,toast.destroy)
         if not self.state or self.state.get("event")!=state.get("event"):
             self.transition()
         top_line=None
@@ -753,7 +764,9 @@ class App:
                     self.link.outbox.put(dict(type="duel_ready",id=event["id"]))
                 self.arena.paint(self.duel.snapshot())
             elif self.mine() or (self.role=="bot" and event["kind"]=="mate"):
-                if event["kind"] in ("external","mate"):
+                if event.get("primal"):
+                    self.arena=CaptureArena(self.surface,event,self.finish)
+                elif event["kind"] in ("external","mate"):
                     self.launch_external()
                 elif event["kind"]=="capture_boss":
                     self.arena=CaptureArena(self.surface,event,self.finish)
@@ -928,7 +941,7 @@ class App:
             ips=socket.gethostbyname_ex(socket.gethostname())[2]
             self.info.configure(text="Ожидание друга\n\nIPv4: "+", ".join(ips)+"\nTCP "+str(PORT))
         elif kind=="connected" and self.role=="guest":
-            self.link.outbox.put(dict(type="ready",external=bool(self.external_path)))
+            self.link.outbox.put(dict(type="ready",external=bool(self.external_path),undertale=self.undertale.get()))
         elif kind=="message":
             typ=data.get("type")
             if self.duel and data.get("id")==self.active_event:
@@ -945,7 +958,7 @@ class App:
                     self.arena.paint(data["frame"])
             if self.role=="host":
                 if typ=="ready" and not self.game:
-                    self.begin(bool(self.external_path and data.get("external") is True))
+                    self.begin(bool(self.external_path and data.get("external") is True),data.get("undertale") is True)
                 elif typ=="action" and self.game and data.get("fen")==self.game.board.fen() and self.game.action(False,data.get("kind")):
                     self.publish()
                 elif typ=="reply" and self.game and type(data.get("ok")) is bool and self.game.reply(False,data.get("id"),data["ok"]):
