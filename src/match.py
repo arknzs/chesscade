@@ -7,17 +7,19 @@ MAX_ENERGY = 5
 
 
 class Match:
-    def __init__(self, interval, qte, external):
+    def __init__(self, interval, qte, external, *, bot_loss_limit=None):
         self.board = chess.Board()
         self.interval = interval
         self.qte = qte
         self.external = external
+        self.bot_loss_limit = bot_loss_limit
         self.charges=[3,3]
         self.ready=[0.,0.]
         self.hp = [MAX_ENERGY, MAX_ENERGY]
         self.event = None
         self.serial = 0
         self.history = []
+        self.capture_bosses_seen = set()
         self.result = ""
         self.notice = ""
 
@@ -62,15 +64,22 @@ class Match:
                 self.history.pop()
         return True
 
+    def lose_hearts(self,sides):
+        for side in sides:
+            self.hp[side]=max(0,self.hp[side]-1)
+        if self.bot_loss_limit is not None and self.hp[1]>self.bot_loss_limit:
+            self.hp[0]=max(1,self.hp[0])
+        if self.hp==[0,0]:
+            self.result="Ничья по сердцам"
+        elif 0 in self.hp:
+            self.result="Победа "+("белых" if self.hp[1] else "чёрных")+" по сердцам"
+
     def end_survival(self,dead):
         if not self.event or self.event["kind"] not in ("survival","duel","arena"): return
         event,self.event=self.event,None
         if event["kind"]!="survival":
-            for side in dead:
-                self.hp[side]=max(0,self.hp[side]-1)
-            if self.hp==[0,0]: self.result="Ничья по сердцам"
-            elif 0 in self.hp: self.result="Победа "+("белых" if self.hp[1] else "чёрных")+" по сердцам"
-            elif event["move"] and self.board.turn not in dead:
+            self.lose_hearts(dead)
+            if not self.result and event["move"] and self.board.turn not in dead:
                 self.commit(chess.Move.from_uci(event["move"]))
             return
         if not dead: return
@@ -84,7 +93,7 @@ class Match:
     def end_circuit(self,scores):
         if not self.event or self.event["kind"]!="maze": return
         self.event=None
-        self.notice="Контур · %d : %d"%(scores[1],scores[0])
+        self.notice="Лабиринт · %d : %d"%(scores[1],scores[0])
         if scores[0]!=scores[1]:
             winner=int(scores[1]>scores[0])
             self.hp[winner]=min(MAX_ENERGY,self.hp[winner]+2)
@@ -100,7 +109,13 @@ class Match:
         if not move:
             return False
         if self.qte and self.board.is_capture(move):
-            self.challenge("qte", uci)
+            piece = chess.PAWN if self.board.is_en_passant(move) else self.board.piece_type_at(move.to_square)
+            if piece in self.capture_bosses_seen:
+                self.challenge("qte", uci)
+            else:
+                self.capture_bosses_seen.add(piece)
+                self.challenge("capture_boss", uci)
+                self.event.update(piece=chess.piece_symbol(piece), white=not self.board.turn)
         else:
             self.commit(move)
         return True
@@ -127,12 +142,10 @@ class Match:
                     self.history.pop()
             else:
                 self.result="Мат · победа " + ("чёрных" if self.board.turn else "белых")
-        elif success and event["kind"] == "qte":
+        elif success and event["kind"] in ("qte","capture_boss"):
             self.commit(chess.Move.from_uci(event["move"]))
         elif not success:
-            self.hp[int(self.board.turn)] -= 1
-            if not self.hp[int(self.board.turn)]:
-                self.result = "Победа " + ("чёрных" if self.board.turn else "белых") + " по энергии"
+            self.lose_hearts([int(self.board.turn)])
         return True
 
     def claim(self):
@@ -143,6 +156,6 @@ class Match:
 
     def state(self):
         return dict(notice=self.notice,charges=self.charges[:], delay=[max(0,t-time.monotonic()) for t in self.ready], fen=self.board.fen(), hp=self.hp[:], event=self.event, result=self.result,
-                    history=self.history[-12:], last=self.board.peek().uci() if self.board.move_stack else "",
+                    history=self.history[:], last=self.board.peek().uci() if self.board.move_stack else "",
                     interval=self.interval, qte=self.qte, external=self.external,
                     claim=not self.result and not self.event and self.board.can_claim_draw())

@@ -18,6 +18,14 @@ def draw_danger_edges(canvas, x, y, scale, color=GOLD, inset=5):
     canvas.create_rectangle(x,y,x+width,y+height,outline=color,width=2)
 
 
+def wave_parts(vertical,pos,gap,reverse,half_gap):
+    limit=192 if vertical else 320
+    start=limit-pos-9 if reverse else pos
+    if vertical:
+        return [(0,start,gap-half_gap,start+9),(gap+half_gap,start,320,start+9)]
+    return [(start,0,start+9,gap-half_gap),(start,gap+half_gap,start+9,192)]
+
+
 def movement_key(event):
     # Tk on Windows reports virtual key codes even with a Cyrillic layout.
     return {65:"a",68:"d",83:"s",87:"w"}.get(event.keycode,event.keysym.lower())
@@ -76,20 +84,38 @@ class Arena(tk.Canvas):
         def label(y, s, size, color=PAPER, weight="normal"):
             self.create_text(w/2, y, text=s, font=("Segoe UI", size, weight), fill=color)
         if self.event["kind"] in ("qte","duel"):
-            label(h*.25, ("ВЫЗОВ СОПЕРНИКА" if self.event["kind"]=="duel" else "Q T E    /    В З Я Т И Е"), 11, MINT, "bold")
-            label(h*.37, "Поймай момент", 26, weight="bold")
-            left, span, y = w*.12, w*.76, h*.54
-            self.create_rectangle(left,y,left+span,y+16, fill="#384b47", outline="")
-            self.create_rectangle(left+(self.target-.15)*span,y,left+(self.target+.15)*span,y+16, fill=MINT, outline="")
-            marker = left + self.marker(elapsed)*span
-            self.create_line(marker,y-9,marker,y+25, fill=GOLD,width=4)
-            label(h*.68, "Пробел или щелчок в зелёной зоне", 12)
-            label(h*.77, "%.1f с" % max(0,5-elapsed), 12, GOLD)
+            card_width=min(460,w*.88)
+            left, right=(w-card_width)/2,(w+card_width)/2
+            top, bottom=h*.23,h*.77
+            self.create_rectangle(left,top,right,bottom,fill="#1b1930",outline="#493660")
+            label(h*.31,"ВЗЯТИЕ · ТАЙМИНГ",10,MINT,"bold")
+            label(h*.40,"Поймай момент",24,"#f4efff","bold")
+
+            rail_start=left+24
+            rail_end=right-24
+            span=max(0,rail_end-rail_start)
+            y=h*.52
+            self.create_line(rail_start,y,rail_end,y,fill="#493660",width=9,capstyle="round")
+            zone_start=rail_start+(self.target-.15)*span
+            zone_end=rail_start+(self.target+.15)*span
+            self.create_line(zone_start,y,zone_end,y,fill="#28565e",width=17,capstyle="round")
+            self.create_line(zone_start,y,zone_end,y,fill=MINT,width=7)
+            for edge in (zone_start,zone_end):
+                self.create_line(edge,y-10,edge,y+10,fill=MINT,width=2)
+            position=self.marker(elapsed)
+            marker=rail_start+position*span
+            bright=MINT if abs(position-self.target)<=.15 else "#c7a6f5"
+            self.create_polygon(marker,y-10,marker+8,y,marker,y+10,marker-8,y,
+                                fill="#f4efff",outline=bright,width=2)
+
+            label(h*.62,"Пробел или щелчок в бирюзовой зоне",10,"#c2b9da")
+            self.create_rectangle(w/2-32,h*.66,w/2+32,h*.73,fill="#332842",outline="")
+            label(h*.695,f"{max(0,5-elapsed):.1f} с",11,GOLD if elapsed>=4 else MINT,"bold")
             if elapsed >= 5:
                 self.done(False)
                 return
         else:
-            label(h*.13, ["Стекольщик","Маятник"][self.boss], 24, weight="bold")
+            label(h*.13, ["Вертикальный поток","Маятник"][self.boss], 24, weight="bold")
             label(h*.22, "Уклоняйся стрелками или WASD", 12, MINT)
             scale = min(w*.87/320, h*.48/192)
             ox, oy = (w-320*scale)/2, h*.31
@@ -110,14 +136,14 @@ class Arena(tk.Canvas):
             age = elapsed - 1.3
             if age >= 0:
                 while len(self.waves) <= int(age/1.48):
-                    vertical = self.boss == 0 or len(self.waves)%2 == 0
-                    self.waves.append((vertical,self.rng.uniform(49, (320 if vertical else 192)-49)))
-                for i,(vertical,gap) in enumerate(self.waves):
+                    vertical = self.boss == 0 or bool(self.rng.randrange(2))
+                    reverse = self.boss != 0 and bool(self.rng.randrange(2))
+                    self.waves.append((vertical,self.rng.uniform(49, (320 if vertical else 192)-49),reverse))
+                for i,(vertical,gap,reverse) in enumerate(self.waves):
                     pos = (age-i*1.48)*132-12
                     limit = 192 if vertical else 320
                     if pos > limit: continue
-                    parts = [(0,pos,gap-39,pos+9),(gap+39,pos,320,pos+9)] if vertical else [(pos,0,pos+9,gap-39),(pos,gap+39,pos+9,192)]
-                    for x,y,a,b in parts:
+                    for x,y,a,b in wave_parts(vertical,pos,gap,reverse,39):
                         box(x,y,a,b,GOLD)
                         if x-5 < self.x < a+5 and y-5 < self.y < b+5:
                             self.done(False)

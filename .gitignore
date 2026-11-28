@@ -1,5 +1,6 @@
 /build/
 /dist/
+/latest/
 /stockfish/
 /src/engine/stockfish.exe
 __pycache__/

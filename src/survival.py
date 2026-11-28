@@ -1,9 +1,10 @@
 from circuit import paint_maze
+from pirates import PiratePainter
 import math
 import random
 import tkinter as tk
 
-from arena import INK, GOLD, MINT, PAPER, movement_key, draw_danger_edges
+from arena import INK, GOLD, MINT, PAPER, movement_key, draw_danger_edges, wave_parts
 
 
 class Survival:
@@ -46,11 +47,18 @@ class Survival:
         if self.complete:
             return []
         self.elapsed += clock_dt if self.pattern>=4 and clock_dt is not None else dt
-        if self.pattern<4 and self.elapsed >= self.next_wave:
-            vertical = self.pattern == 0 or (self.pattern in (1,3) and self.wave % 2 == 0)
+        if self.pattern<4 and self.elapsed >= self.next_wave and (self.pattern!=2 or len(self.walls)<2):
+            vertical = (self.pattern==0 or (self.pattern==1 and bool(self.rng.randrange(2)))
+                        or (self.pattern==3 and self.wave%2==0))
+            reverse = self.pattern in (1,2) and bool(self.rng.randrange(2))
             limit = 320 if vertical else 192
-            self.walls.append([vertical, -10., self.rng.uniform(40, limit-40)])
-            self.next_wave += 1.7
+            low,high=40,limit-40
+            if self.pattern==2 and self.walls and reverse!=self.walls[0][3]:
+                # Opposing waves must leave a shared opening when they cross.
+                previous_gap=self.walls[0][2]
+                low,high=max(low,previous_gap-32),min(high,previous_gap+32)
+            self.walls.append([vertical, -10., self.rng.uniform(low,high),reverse])
+            self.next_wave = self.elapsed + 1.7
             self.wave += 1
         for wall in self.walls:
             if self.pattern==3: wall[2]+=math.sin(self.elapsed*3)*40*dt
@@ -73,8 +81,9 @@ class Survival:
             if not (5<p[0]<315 and 5<p[1]<187):
                 dead.append(side)
                 continue
-            for vertical,pos,gap in self.walls:
+            for vertical,pos,gap,reverse in self.walls:
                 across,along=p if vertical else p[::-1]
+                if reverse:along=(192 if vertical else 320)-along
                 if pos-5 <= along <= pos+14 and abs(across-gap)>=30:
                     dead.append(side)
                     break
@@ -109,8 +118,9 @@ class Survival:
             if self.exiting(0):
                 a,b=(240 if x<160 else 80),(142 if y<96 else 50)
             return (int(a>x+3)-int(a<x-3),int(b>y+3)-int(b<y-3))
-        for vertical,pos,gap in self.walls:
+        for vertical,pos,gap,reverse in self.walls:
             across,along=self.players[0] if vertical else self.players[0][::-1]
+            if reverse:along=(192 if vertical else 320)-along
             if pos<=along+5:
                 delta=gap-across
                 # The computer reacts late to some waves.
@@ -134,6 +144,7 @@ class DuelView(tk.Canvas):
         self.sprint=True
         self.buffer_turns=False
         self.pending={}
+        self.pirate_painter=PiratePainter()
         self.bind("<KeyPress>",self.press)
         self.bind("<KeyRelease>",lambda e:self.keys.discard(movement_key(e)))
         self.bind("<FocusOut>",self.clear_keys)
@@ -170,6 +181,9 @@ class DuelView(tk.Canvas):
 
     def paint(self, frame):
         self.delete("all")
+        if frame.get("pirates"):
+            self.pirate_painter.paint(self,frame,self.role)
+            return
         if frame.get("maze"):
             paint_maze(self,frame)
             return
@@ -207,13 +221,11 @@ class DuelView(tk.Canvas):
             self.create_text(right-width/2,badge_y-16,text="  ".join(badges),
                              fill=accent,font=("Consolas",13,"bold"))
         else:
-            title=("Стекольщик","Маятник","Поперечный поток","Дрейф")[frame["pattern"]]
+            title=("Вертикальный поток","Маятник","Горизонтальный поток","Дрейф")[frame["pattern"]]
             self.create_text(w/2,h*.1,text=title+" · избегайте стен и краёв",fill=PAPER,font=("Segoe UI",16,"bold"))
-        for v,pos,gap in frame["walls"]:
-            if v:
-                box(0,pos,gap-35,pos+9,GOLD);box(gap+35,pos,320,pos+9,GOLD)
-            else:
-                box(pos,0,pos+9,gap-35,GOLD);box(pos,gap+35,pos+9,192,GOLD)
+        for vertical,pos,gap,reverse in frame["walls"]:
+            for bounds in wave_parts(vertical,pos,gap,reverse,35):
+                box(*bounds,GOLD)
         draw_danger_edges(self,x,y,scale,accent)
         for side,(px,py) in enumerate(frame["players"]):
             if self.role=="practice" and not side:continue

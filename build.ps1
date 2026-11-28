@@ -20,8 +20,36 @@ $musicArgs = @()
 Get-ChildItem -File -Filter 'ambient*.wav' | ForEach-Object {
     $musicArgs += @('--add-data', ($_.Name + ';music'))
 }
-python -m PyInstaller @musicArgs --noconfirm --clean --onefile --windowed --distpath dist/Chesscade-1.7.0 --name Chesscade --add-data "src/engine;engine" --icon src/chesscade.ico --add-data "src/ChesscadeEncounter.class;." --add-data "src/chesscade.ico;." --add-data "src/chesscade-logo.png;." --add-data "licenses;licenses" src/main.py
+python -m PyInstaller @musicArgs --add-data "pirates-ambient.wav;music" --add-data "knight-ambient.wav;music" --noconfirm --clean --onefile --windowed --distpath build/package --name Chesscade --add-data "src/engine;engine" --icon src/chesscade.ico --add-data "src/ChesscadeEncounter.class;." --add-data "src/chesscade.ico;." --add-data "src/chesscade-logo.png;." --add-data "licenses;licenses" src/main.py
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 python tools/installer.py
-exit $LASTEXITCODE
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+$latest = Join-Path $PSScriptRoot 'latest'
+$package = Join-Path $PSScriptRoot 'build/package'
+$previous = Join-Path $PSScriptRoot 'build/previous-package'
+if ((Test-Path $previous) -and !(Test-Path $latest)) { [IO.Directory]::Move($previous,$latest) }
+function Clear-PreviousPackage {
+    if (Test-Path -LiteralPath $previous) {
+        foreach ($name in 'Chesscade.exe','Chesscade-Setup.msi') {
+            [IO.File]::Delete((Join-Path $previous $name))
+        }
+        [IO.Directory]::Delete($previous)
+    }
+}
+Clear-PreviousPackage
+$runningExe = Join-Path $latest 'Chesscade.exe'
+$instances = @(Get-Process Chesscade -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $runningExe })
+foreach ($instance in $instances) {
+    if ($instance.MainWindowHandle) { [void]$instance.CloseMainWindow() }
+}
+foreach ($instance in $instances) {
+    if (!$instance.WaitForExit(10000)) { throw 'Close Chesscade and rebuild.' }
+}
+if (Test-Path $latest) { [IO.Directory]::Move($latest,$previous) }
+try { [IO.Directory]::Move($package,$latest) } catch {
+    if (Test-Path $previous) { [IO.Directory]::Move($previous,$latest) }
+    throw
+}
+Clear-PreviousPackage
 

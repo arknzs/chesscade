@@ -1,6 +1,8 @@
 import json
 from soundtrack import Soundtrack
+from capture_battle import CaptureArena, NAMES as CAPTURE_NAMES
 from circuit import Circuit
+from pirates import KnightRaid, KNIGHT_TITLE, PirateRaid, TITLE as PIRATE_TITLE
 from neon import NeonCheck, VolumeSlider, hearts
 from pieces import PieceSet
 import os
@@ -21,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 LEVELS = {"Новичок": (0, .08), "Клубный": (7, .25), "Эксперт": (15, .65), "Мастер": (20, 1.5)}
 
+BOT_LOSS_LIMITS = {"Новичок": 3, "Клубный": 2, "Эксперт": 2, "Мастер": 1}
+
 def computer_move(board, level):
     skill, seconds = LEVELS[level]
     binary = Path(__file__).resolve().parent/"engine/stockfish.exe"
@@ -34,6 +38,11 @@ from survival import Survival, DuelView
 from match import Match, MAX_ENERGY
 
 CARD, MUTED, LINE = "#1b1930", "#b8b1d2", "#39334f"
+WAVE_NAMES=("Вертикальный поток","Маятник","Горизонтальный поток","Дрейф","Войти в круг","Покинуть круг")
+PIRATE_PATTERN=len(WAVE_NAMES)
+KNIGHT_PATTERN=PIRATE_PATTERN+1
+RAIDS={PIRATE_PATTERN:("pirates",PirateRaid),KNIGHT_PATTERN:("knight",KnightRaid)}
+TRIAL_NAMES=(*WAVE_NAMES,PIRATE_TITLE,KNIGHT_TITLE)
 MODES = ["С компьютером", "Вдвоём за доской", "Создать LAN-стол", "Войти по IP"]
 RATES={"Очень редко":(52,68),"Редко":(42,58),"Обычно":(32,48),"Часто":(22,38),"Очень часто":(12,28),"Выкл.":(0,0)}
 
@@ -116,7 +125,7 @@ class App:
         self.rate = tk.StringVar(value="Обычно")
         self.qte = tk.BooleanVar(value=True)
         self.sprint=tk.BooleanVar(value=True)
-        self.variants=[tk.BooleanVar(value=True) for _ in range(6)]
+        self.variants=[tk.BooleanVar(value=True) for _ in TRIAL_NAMES]
         self.circuit=tk.BooleanVar(value=False)
         self.motion=tk.BooleanVar(value=True)
         local_data=Path(os.environ["LOCALAPPDATA"])
@@ -146,12 +155,13 @@ class App:
             for key,var in [("maze",self.circuit),("motion",self.motion),("capture",self.qte),("sprint",self.sprint)]:
                 if type(prefs.get(key)) is bool:var.set(prefs[key])
             selected=prefs.get("variants")
-            if isinstance(selected,list) and any(i in selected for i in range(6)):
+            if isinstance(selected,list) and any(i in selected for i in range(len(TRIAL_NAMES))):
                 for i,var in enumerate(self.variants):var.set(i in selected)
         except (OSError,ValueError,AttributeError): pass
         self.external_path = None
         self.link = self.game = self.state = self.arena = self.proc = None
         self.encounter_dir = None
+        self.move_log=None
         self.active_event = self.selected = None
         self.board = chess.Board()
         self.deadline = self.bot_at = float("inf")
@@ -163,6 +173,7 @@ class App:
         self.menu_page = None
         self.duel=None
         self.maze_active=False
+        self.raid_music=None
         self.training = False
         self.retry=tk.BooleanVar(value=False)
         self.drill_job=None
@@ -237,7 +248,25 @@ class App:
         self.root.wait_window(win)
         return result
 
+    def transition(self,page=None):
+        if getattr(self,"transition_job",None) is not None:
+            self.root.after_cancel(self.transition_job)
+        self.transition_job=None
+        if not self.motion.get():
+            self.root.attributes("-alpha",1.0)
+            return
+        started=time.monotonic()
+        def animate():
+            t=min(1,(time.monotonic()-started)/.18)
+            remaining=(1-t)**3
+            self.root.attributes("-alpha",1-.12*remaining)
+            if page is not None and page.winfo_exists():
+                page.place_configure(y=round(10*remaining))
+            self.transition_job=self.root.after(15,animate) if t<1 else None
+        animate()
+
     def page(self,title):
+        self.raid_music=None
         if self.drill_job is not None:
             self.root.after_cancel(self.drill_job)
             self.drill_job=None
@@ -246,6 +275,7 @@ class App:
             self.menu_page.destroy()
         self.menu_page=tk.Frame(self.body,bg=CARD,padx=22,pady=18)
         self.menu_page.place(relwidth=1,relheight=1)
+        self.transition(self.menu_page)
         return self.menu_page
 
     def menu_backdrop(self,page):
@@ -321,13 +351,11 @@ class App:
         for col,title,rows in [
             (0,"Игра и интерфейс",[
                 ("QTE при взятии",self.qte),
-                ("Лабиринт «Контур» в случайных QTE",self.circuit),
+                ("«Лабиринт» в случайных QTE",self.circuit),
                 ("Ускорение с Shift",self.sprint),
                 ("Анимация фона меню",self.motion),
             ]),
-            (1,"Варианты совместных QTE",list(zip(
-                ("Стекольщик","Маятник","Поперечный поток","Дрейф","Войти в круг","Покинуть круг"),
-                self.variants))),
+            (1,"Варианты совместных QTE",list(zip(TRIAL_NAMES,self.variants))),
         ]:
             options.columnconfigure(col,weight=1,uniform="settings")
             group=tk.Frame(options,bg=section_color,padx=9,pady=8)
@@ -354,9 +382,7 @@ class App:
         self.home()
 
     def retry_toggle(self,page,command=None):
-        tk.Checkbutton(page,text="Авторетрай после поражения",variable=self.retry,command=command,
-                       bg=page.cget("bg"),fg=PAPER,selectcolor=INK,activebackground=page.cget("bg"),
-                       activeforeground=MINT,font=("Segoe UI",11)).pack(anchor="center",pady=8)
+        NeonCheck(page,"Авторетрай после поражения",self.retry,command=command).pack(pady=8)
 
     def drills(self):
         page=self.page("Практика")
@@ -364,32 +390,42 @@ class App:
         label(page,"Практика QTE",24,PAPER,True).pack(anchor="center")
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
         self.retry_toggle(page)
-        names=("Стекольщик","Маятник","Поперечный поток","Дрейф","Войти в круг","Покинуть круг","Контур")
+        trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
         grid=tk.Frame(page,bg=CARD)
         grid.pack(fill="x")
-        for i,name in enumerate(names):
+        for i,(key,name) in enumerate(trials):
             grid.columnconfigure(i%3,weight=1,uniform="drills")
-            button(grid,name,lambda k=i,n=name:self.run_drill(k,n)).grid(
+            button(grid,name,lambda k=key,n=name:self.run_drill(k,n)).grid(
                 row=i//3,column=i%3,sticky="ew",padx=3,pady=3)
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
 
-    def run_drill(self,key,name):
-        page=self.page("Практика")
-        self.nav.add_command(label="Практика",command=self.drills)
-        if key not in (4,5):
+    def run_drill(self,key,name,from_catalog=False):
+        back=self.catalog if from_catalog else self.drills
+        page=self.page("Бой" if from_catalog else "Практика")
+        self.nav.add_command(label="Выбор боя" if from_catalog else "Практика",command=back)
+        if key not in CAPTURE_NAMES and key not in (4,5,PIRATE_PATTERN,KNIGHT_PATTERN):
             label(page,name,20,PAPER,True).pack(anchor="center")
         field=tk.Frame(page,bg=INK)
         field.pack(fill="both",expand=True,pady=8)
-        button(page,"← К списку испытаний",self.drills).pack(anchor="center")
-        if key<2:
+        button(page,"← К выбору боя" if from_catalog else "← К списку испытаний",back).pack(anchor="center")
+        if key in CAPTURE_NAMES:
+            CaptureArena(field,dict(piece=key,white=random.choice((False,True)),seed=random.randrange(1000000),
+                                    sprint=self.sprint.get()),lambda ok:self.drill_result(key,name,ok))
+            return
+        if key in (0,1):
             Arena(field,dict(kind="arena",boss=key,sprint=self.sprint.get(),seed=random.randrange(1000000)),
                   lambda ok:self.drill_result(key,name,ok))
             return
         view=DuelView(field,"practice")
         view.sprint=self.sprint.get()
-        view.buffer_turns=key==6
-        model=Circuit() if key==6 else Survival(random.randrange(1000000),True,practice=True)
-        if key!=6:
+        view.buffer_turns=key=="maze"
+        if key in RAIDS:
+            self.raid_music,raid_type=RAIDS[key]
+            model=raid_type(random.randrange(1000000),practice=True)
+        elif key=="maze":
+            model=Circuit(versus_bot=True)
+        else:
+            model=Survival(random.randrange(1000000),True,practice=True)
             model.pattern=key
         previous=time.monotonic()
         def tick():
@@ -397,29 +433,30 @@ class App:
             self.drill_job=None
             now=time.monotonic()
             dt=now-previous
-            directions=(model.bot(),view.direction(True))
-            outcome=(model.step(min(.055,dt),directions,clock_dt=dt) if key!=6
+            directions=((0,0),view.direction(True))
+            outcome=(model.step(min(.055,dt),directions,clock_dt=dt) if isinstance(model,Survival)
                      else model.step(min(.055,dt),directions))
             previous=now
-            if key==6 and outcome:
+            if key=="maze" and outcome:
                 self.drill_result(key,name,model.scores[1]>model.scores[0])
-            elif key!=6 and (1 in outcome or model.complete or (key<4 and model.elapsed>=15)):
-                self.drill_result(key,name,1 not in outcome)
+            elif key!="maze" and (1 in outcome or model.complete or (key<4 and model.elapsed>=15)):
+                self.drill_result(key,name,1 not in outcome,from_catalog)
             else:
                 view.paint(model.snapshot())
-                self.drill_job=self.root.after(16 if key==6 else 30,tick)
-        self.drill_job=self.root.after(16 if key==6 else 30,tick)
+                self.drill_job=self.root.after(30 if isinstance(model,Survival) else 16,tick)
+        self.drill_job=self.root.after(16,tick)
 
-    def drill_result(self,key,name,success):
+    def drill_result(self,key,name,success,from_catalog=False):
+        back=self.catalog if from_catalog else self.drills
         page=self.page("Результат")
-        self.nav.add_command(label="Практика",command=self.drills)
+        self.nav.add_command(label="Выбор боя" if from_catalog else "Практика",command=back)
         card=tk.Frame(page,bg="#26213b",padx=36,pady=28,highlightthickness=1,
                       highlightbackground="#493660")
         card.place(relx=.5,rely=.5,anchor="center")
         label(card,name,28,PAPER,True).pack(pady=(0,8))
         status=text_block(card,"Победа" if success else "Поражение",14,MINT if success else GOLD)
         status.pack(anchor="center",pady=10)
-        restart=lambda:self.run_drill(key,name)
+        restart=lambda:self.run_drill(key,name,from_catalog)
         button(card,"Играть снова",restart,True).pack(fill="x",pady=(4,8))
         def toggle():
             if self.drill_job is not None:
@@ -430,17 +467,19 @@ class App:
             if automatic:
                 self.drill_job=self.root.after(1000,restart)
         self.retry_toggle(card,toggle)
-        button(card,"← К списку испытаний",self.drills).pack(fill="x")
+        button(card,"← К выбору боя" if from_catalog else "← К списку испытаний",back).pack(fill="x")
         toggle()
 
     def catalog(self, note=""):
         page=self.page("Выбор боя")
         self.nav.add_command(label="Главное меню",command=self.home)
         self.nav.add_command(label="Новая партия",command=self.setup)
+        self.nav.add_command(label="Сменить сборку Undertale…" if self.external_path else
+                             "Подключить Undertale Boss Fight…",command=self.pick_external)
         label(page,"Выбрать бой",24,PAPER,True).pack(anchor="center")
         if note:
             text_block(page,note,12,GOLD).pack(anchor="center")
-        groups=[("Встроенные арены",[("Стекольщик",0),("Маятник",1)]),
+        groups=[("Встроенные арены",[("Вертикальный поток",0),("Маятник",1),(PIRATE_TITLE,PIRATE_PATTERN),(KNIGHT_TITLE,KNIGHT_PATTERN)]),
                 ("Undertale Boss Fight",[("Toriel","toriel"),("Papyrus","papyrus"),("Sans","sans"),
                  ("Asgore","asgore"),("Undyne","undyne"),("Undyne the Undying","undying"),
                  ("Muffet","muffet"),("Mettaton EX","ex"),("Mettaton NEO","neo"),("Asriel","asriel")])]
@@ -454,6 +493,9 @@ class App:
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
 
     def practice(self,key,name):
+        if key in RAIDS:
+            self.run_drill(key,name,from_catalog=True)
+            return
         page=self.page("Бой")
         self.nav.add_command(label="Выбор боя",command=self.leave_catalog_fight)
         if isinstance(key,int):
@@ -495,6 +537,7 @@ class App:
         if self.menu_page:
             self.menu_page.destroy()
             self.menu_page=None
+            self.transition()
         self.clean()
         button(self.side,"← Главное меню",self.home).pack(side="bottom",fill="x",pady=2)
         label(self.side,"Новая партия",20,PAPER,True).pack(anchor="center")
@@ -509,9 +552,7 @@ class App:
             option_picker(self.side,self.level,LEVELS,2).pack(fill="x")
         self.section("ЧАСТОТА БОЁВ")
         option_picker(self.side,self.rate,RATES,3).pack(fill="x")
-        tk.Checkbutton(self.side,text="QTE при взятии",variable=self.qte,bg=CARD,fg=PAPER,
-                       selectcolor=INK,activebackground=CARD,activeforeground=MINT,font=("Segoe UI",11)).pack(anchor="center",pady=(6,2))
-        button(self.side,"Сменить арены…" if self.external_path else "Арены: встроенные  ▾",self.pick_external).pack(fill="x")
+        NeonCheck(self.side,"QTE при взятии",self.qte).pack(fill="x",pady=(6,3))
         button(self.side,"Начать партию   →",self.start,True).pack(side="bottom",fill="x")
         self.draw()
 
@@ -526,7 +567,7 @@ class App:
                 self.alert("Undertale Boss Fight","Нужны Java в PATH и папка проекта после gradlew.bat classes. Подробности в README.")
                 return
             self.external_path = path
-        self.setup()
+        self.catalog()
 
     @staticmethod
     def java():
@@ -557,7 +598,8 @@ class App:
             self.begin(bool(self.external_path))
 
     def begin(self,external):
-        self.game = Match(RATES[self.rate.get()],self.qte.get(),external)
+        limit=BOT_LOSS_LIMITS[self.level.get()] if self.role=="bot" else None
+        self.game = Match(RATES[self.rate.get()],self.qte.get(),external,bot_loss_limit=limit)
         self.schedule()
         self.publish()
 
@@ -579,7 +621,45 @@ class App:
             self.link.outbox.put(dict(type="state",data=state))
         self.show(state)
 
+    def show_history(self,history,top_line):
+        frame=tk.Frame(self.side,bg="#26213b",padx=6,pady=5)
+        frame.pack(fill="x")
+        if not history:
+            label(frame,"Пока ходов нет",10,MUTED).pack()
+            self.move_log=None
+            return
+        font=("Consolas",9)
+        columns="{:>4}  {:<8} {}"
+        tk.Label(frame,text=columns.format("№","Белые","Чёрные"),bg="#26213b",
+                 fg=MUTED,font=font,anchor="w",padx=3).pack(fill="x")
+        rows=[]
+        for i in range(0,len(history),2):
+            white=history[i].split(".",1)[-1]
+            black=history[i+1] if i+1<len(history) else ""
+            rows.append(columns.format(i//2+1,white,black))
+        visible=min(4,len(rows))
+        log=tk.Text(frame,height=visible,width=24,wrap="none",font=font,fg=PAPER,
+                    bg="#26213b",borderwidth=0,highlightthickness=0,padx=3,pady=0)
+        if len(rows)>visible:
+            scroll=tk.Scrollbar(frame,orient="vertical",command=log.yview)
+            scroll.pack(side="right",fill="y")
+            log.configure(yscrollcommand=scroll.set)
+        log.pack(side="left",fill="both",expand=True)
+        log.insert("1.0","\n".join(rows))
+        log.configure(state="disabled")
+        if top_line is None:
+            log.see("end-1c")
+        else:
+            log.yview(top_line)
+        self.move_log=log
+
     def show(self,state):
+        if not self.state or self.state.get("event")!=state.get("event"):
+            self.transition()
+        top_line=None
+        if self.state and self.move_log is not None and self.move_log.winfo_exists():
+            if self.move_log.yview()[1]<.999:
+                top_line=self.move_log.index("@0,0")
         old_hp = self.state["hp"] if self.state else None
         self.state = state
         self.board = chess.Board(state["fen"])
@@ -605,10 +685,8 @@ class App:
         for side,name in [(1,"Белые"),(0,"Чёрные")]:
             hp = state["hp"][side]
             hearts(self.side,name,hp)
-        self.section("ПОСЛЕДНИЕ ХОДЫ")
-        hist = text_block(self.side,"   ".join(state["history"]) or "Пока ходов нет",11,width=195)
-        hist.configure(wraplength=195)
-        hist.pack(anchor="center")
+        self.section("ИСТОРИЯ ХОДОВ")
+        self.show_history(state["history"],top_line)
         self.section("ПАРАМЕТРЫ СТОЛА")
         lo,hi = state["interval"]
         label(self.side,("Бой каждые %s–%s с" % (lo,hi)) if hi else "Бои выключены",10,MUTED).pack(anchor="center")
@@ -658,9 +736,15 @@ class App:
                 self.maze_active=event["kind"]=="maze"
                 self.arena.buffer_turns=self.maze_active
                 self.remote_turn=None
-                self.duel=Circuit() if event["kind"]=="maze" else Survival(event["seed"],event["kind"]!="survival")
+                if event.get("pattern") in RAIDS:
+                    self.raid_music,raid_type=RAIDS[event["pattern"]]
+                    self.duel=raid_type(event["seed"])
+                elif self.maze_active:
+                    self.duel=Circuit(versus_bot=self.role=="bot")
+                else:
+                    self.duel=Survival(event["seed"],event["kind"]!="survival")
+                    if "pattern" in event:self.duel.pattern=event["pattern"]
                 self.remote_dir=(0,0,0)
-                if "pattern" in event:self.duel.pattern=event["pattern"]
                 self.arena.sprint=event.get("sprint",True)
                 self.duel_ready=self.role!="host"
                 self.duel_time=time.monotonic()
@@ -671,8 +755,10 @@ class App:
             elif self.mine() or (self.role=="bot" and event["kind"]=="mate"):
                 if event["kind"] in ("external","mate"):
                     self.launch_external()
+                elif event["kind"]=="capture_boss":
+                    self.arena=CaptureArena(self.surface,event,self.finish)
                 else:
-                    self.arena = Arena(self.surface,dict(event,kind="arena"),self.finish)
+                    self.arena = Arena(self.surface,event,self.finish)
             else:
                 self.wait_overlay("Соперник проходит испытание за взятие" if event["kind"]=="qte" else "Соперник проходит испытание")
         self.bot_at = time.monotonic()+.85
@@ -733,6 +819,7 @@ class App:
     def clear_event(self):
         self.duel=None
         self.maze_active=False
+        self.raid_music=None
         if self.arena:
             self.arena.destroy()
             self.arena = None
@@ -881,7 +968,7 @@ class App:
 
     def poll(self):
         try:
-            self.music.tick(external=self.proc is not None)
+            self.music.tick(external=self.proc is not None,raid=self.raid_music)
             while self.link:
                 try: kind,data=self.link.events.get_nowait()
                 except queue.Empty: break
@@ -907,7 +994,12 @@ class App:
             if g and not g.result:
                 if self.duel:
                     if self.duel_ready:
-                        black=self.remote_dir if self.role=="host" else self.duel.bot() if self.role=="bot" else self.arena.direction(False)
+                        if self.role=="host":
+                            black=self.remote_dir
+                        elif self.role=="bot":
+                            black=(0,0) if self.maze_active else self.duel.bot()
+                        else:
+                            black=self.arena.direction(False)
                         dt=now-self.duel_time
                         if self.role=="host" and self.maze_active and self.remote_turn:
                             black=self.remote_turn
@@ -916,7 +1008,7 @@ class App:
                         dead=(self.duel.step(min(.075,dt),directions,clock_dt=dt) if isinstance(self.duel,Survival)
                               else self.duel.step(min(.075,dt),directions))
                         self.duel_time=now
-                        if dead or (isinstance(self.duel,Survival) and self.duel.complete):
+                        if dead or (isinstance(self.duel,(Survival,PirateRaid)) and self.duel.complete):
                             if isinstance(self.duel,Circuit): g.end_circuit(self.duel.scores)
                             else: g.end_survival(dead)
                             self.schedule()
@@ -946,7 +1038,7 @@ class App:
             self.reset()
             self.alert("Ошибка партии",str(exc))
         finally:
-            self.root.after(20 if self.maze_active else 50,self.poll)
+            self.root.after(20 if self.maze_active or self.raid_music else 50,self.poll)
 
     def leave(self):
         if self.state["result"] or self.ask("Завершить партию?","Вернуться к настройкам и закрыть текущую партию?"):

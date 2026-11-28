@@ -5,6 +5,7 @@ import socket
 import threading
 
 PORT = 41667
+MAX_MESSAGE = 512 * 1024
 
 
 class Link:
@@ -38,18 +39,18 @@ class Link:
                 return
             with self.peer as peer:
                 peer.settimeout(5)
-                peer.sendall(b"CHESSCADE/1\n")
+                peer.sendall(b"CHESSCADE/7\n")
                 with peer.makefile("rb") as reader:
-                    if reader.readline(32) != b"CHESSCADE/1\n":
+                    if reader.readline(32) != b"CHESSCADE/7\n":
                         raise ValueError("Несовместимая версия игры.")
                     peer.settimeout(None)
                     threading.Thread(target=self._write, daemon=True).start()
                     self.events.put(("connected", None))
                     while not self.closed.is_set():
-                        line = reader.readline(8193)
+                        line = reader.readline(MAX_MESSAGE + 1)
                         if not line:
                             raise ConnectionError("Второй игрок отключился.")
-                        if len(line) > 8192:
+                        if len(line) > MAX_MESSAGE:
                             raise ValueError("Слишком большое сообщение.")
                         msg = json.loads(line)
                         if not isinstance(msg, dict):

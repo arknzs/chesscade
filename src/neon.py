@@ -79,11 +79,12 @@ class VolumeSlider(tk.Canvas):
 
 
 class NeonCheck(tk.Canvas):
-    def __init__(self, parent, text, variable):
+    def __init__(self, parent, text, variable, *, command=None):
         super().__init__(parent, width=260, height=30, bg=parent.cget("bg"),
                          bd=0, highlightthickness=0, cursor="hand2", takefocus=True)
         self.text = text
         self.variable = variable
+        self.command = command
         self.hover = False
         for event in ("<Configure>", "<FocusIn>", "<FocusOut>"):
             self.bind(event, lambda _: self.draw())
@@ -104,6 +105,8 @@ class NeonCheck(tk.Canvas):
                 return "break"
         self.variable.set(not self.variable.get())
         self.draw()
+        if self.command is not None:
+            self.command()
         return "break"
 
     def draw(self):

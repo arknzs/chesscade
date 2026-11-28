@@ -9,7 +9,8 @@ MAP = ("################", "#......##......#", "#.##.#....#.##.#",
 
 
 class Circuit:
-    def __init__(self):
+    def __init__(self, *, versus_bot=False):
+        self.versus_bot=versus_bot
         self.cells=[(1,1),(14,10)]
         self.dots={(x,y) for y,row in enumerate(MAP) for x,tile in enumerate(row) if tile=="."}
         self.dots.difference_update(self.cells)
@@ -26,7 +27,8 @@ class Circuit:
         for side,keys in enumerate(inputs):
             dx,dy=keys[:2]
             fast=len(keys)>2 and keys[2]
-            if dx or dy:
+            automatic=self.versus_bot and side==0
+            if not automatic and (dx or dy):
                 self.turn[side]=(dx,0) if dx else (0,dy)
                 hx,hy=self.heading[side]
                 if self.progress[side] and self.turn[side]==(-hx,-hy):
@@ -37,6 +39,10 @@ class Circuit:
             while travel>0:
                 x,y=self.cells[side]
                 if self.destination[side]==(x,y):
+                    if automatic:
+                        self.turn[side]=self.route_to_dot((x,y))
+                        if self.turn[side]==(0,0):
+                            break
                     a,b=self.turn[side]
                     if MAP[y+b][x+a]==".":
                         self.heading[side]=self.turn[side]
@@ -58,8 +64,7 @@ class Circuit:
                 self.dots.remove(pos)
         return self.elapsed>=30 or not self.dots
 
-    def bot(self):
-        start=self.destination[0]
+    def route_to_dot(self,start):
         q=deque([(start,(0,0))]);seen={start}
         while q:
             (x,y),first=q.popleft()
@@ -92,5 +97,5 @@ def paint_maze(canvas,frame):
     for i,(x,y) in enumerate(frame["cells"]):
         a,b=ox+(x+.5)*unit,oy+(y+.5)*unit;r=unit*(.26 if i else .38)
         canvas.create_polygon(a,b-r,a+r,b,a,b+r,a-r,b,fill=("#7b55ff","#c6fff4")[i])
-    canvas.create_text(w/2,19,text="Контур   ·   %d с   |   Белые %d   /   Чёрные %d"%(frame["seconds"],*frame["scores"][::-1]),fill="white",font=("Segoe UI",12,"bold"))
+    canvas.create_text(w/2,19,text="Лабиринт   ·   %d с   |   Белые %d   /   Чёрные %d"%(frame["seconds"],*frame["scores"][::-1]),fill="white",font=("Segoe UI",12,"bold"))
     canvas.create_text(w/2,h-17,text="Собирайте точки · Shift ускоряет",fill="#80e8df")
