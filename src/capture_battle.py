@@ -9,7 +9,7 @@ from arena import GOLD, MINT, PAPER, frame_delay
 from capture_art import portrait
 from primal import HELMET_FLIGHT, JUMP_DURATION, SLASH_END, PrimalAttacks, officer_helmet, primal_portrait
 from survival import DuelView
-from queen_scene import QueenScene
+from queen_scene import QueenScene, play_laugh
 
 
 NAMES={"p":"Пешка","n":"Конь","b":"Слон","r":"Ладья","q":"Ферзь"}
@@ -47,7 +47,7 @@ def stripe(x,y,dx,dy):
 
 
 class CaptureFight:
-    def __init__(self,piece,seed,primal=False):
+    def __init__(self,piece,seed,primal=False,attack_rate=1.):
         self.piece=piece
         self.rng=random.Random(seed)
         self.duration={"p":7,"n":10,"b":10,"r":10,"q":12}[piece]
@@ -57,6 +57,8 @@ class CaptureFight:
         self.x=self.y=100.
         self.vx=self.vy=0.
         self.time=0.
+        self.elapsed=0.
+        self.attack_rate=attack_rate
         self.next_attack=1.35 if piece=="p" else .55
         self.invulnerable=0.
         self.defeat_at=None
@@ -138,7 +140,8 @@ class CaptureFight:
             break
 
     def step(self,dt,direction):
-        self.time+=dt
+        self.elapsed+=dt
+        self.time+=dt*self.attack_rate
         if self.defeat_at is not None:
             return False if self.time>=self.defeat_at else None
         if self.primal:
@@ -168,19 +171,21 @@ class CaptureFight:
             stone[1]+=stone[3]*dt
             hit|=math.hypot(self.x-stone[0],self.y-stone[1])<=6.5
         self.stones=[s for s in self.stones if -4<s[0]<204 and -4<s[1]<204]
-        if hit and self.time>=self.invulnerable:
+        if hit and self.elapsed>=self.invulnerable:
             self.hp-=1
-            self.invulnerable=self.time+.9
+            self.invulnerable=self.elapsed+.9
         self.x=max(5,min(195,self.x));self.y=max(5,min(195,self.y))
         if self.hp<=0:return False
-        if self.time>=self.duration:return True
+        if self.elapsed>=self.duration:return True
         return None
 
 
 class CaptureArena(DuelView):
     def __init__(self,parent,event,done):
         super().__init__(parent,"practice")
-        self.model=CaptureFight(event["piece"],event["seed"],event.get("primal",False))
+        self.checkers_queen=event.get("checkers_queen",False)
+        self.model=CaptureFight(event["piece"],event["seed"],event.get("primal",False),
+                                attack_rate=1.5 if self.checkers_queen else 1.)
         self.white=event["white"]
         self.queen=QueenScene(self.white) if self.model.primal and self.model.piece=="q" else None
         self.sprint=event.get("sprint",True)
@@ -202,7 +207,10 @@ class CaptureArena(DuelView):
         outcome=self.model.step(min(.05,now-self.previous),self.direction(True))
         self.previous=now
         if outcome is not None:
-            self.done(outcome)
+            if not outcome and self.queen:
+                play_laugh(self,self.queen,lambda:self.done(False),hint=not self.checkers_queen and random.random()<.07)
+            else:
+                self.done(outcome)
             return
         self.draw()
         self.job=self.after(frame_delay(now),self.tick)
@@ -257,7 +265,7 @@ class CaptureArena(DuelView):
         elif not traveling and not self.queen:self.create_image(*pt(avatar_x,-32+(phase==1)),image=self.images[phase])
         title="Праймал "+NAMES[m.piece].lower() if special else NAMES[m.piece]
         self.create_text(*(pt(0,-42) if self.queen else pt(69,-20)),anchor="w" if self.queen else "e",text=title,fill=PAPER,font=("Segoe UI",max(7,int(6*s)),"bold"))
-        self.create_text(*pt(198,-42 if self.queen else -20),anchor="e",text=f"{math.ceil(m.duration-m.time):02d} с",fill=MINT,font=("Consolas",max(8,int(9*s)),"bold"))
+        self.create_text(*pt(198,-42 if self.queen else -20),anchor="e",text=f"{math.ceil(max(0,m.duration-m.elapsed)):02d} с",fill=MINT,font=("Consolas",max(8,int(9*s)),"bold"))
         rect(0,0,200,200,fill="#211d34",outline="#ee819a",width=max(1,2*s))
         for x in range(20,200,20):
             for y in range(20,200,20):
@@ -293,7 +301,7 @@ class CaptureArena(DuelView):
         for x,y,_,_ in m.stones:
             rect(x-2.5,y-2,x+2.5,y+2,fill="#b1a4aa",outline="")
             rect(x-2,y-2,x,y,fill=PAPER,outline="")
-        if m.time<m.invulnerable and phase:
+        if m.elapsed<m.invulnerable and phase:
             self.create_oval(*pt(m.x-6,m.y-6),*pt(m.x+6,m.y+6),outline=MINT,width=2)
         if m.defeat_at is None:
             draw_king(self,*pt(m.x,m.y),12*s,True)

@@ -1,3 +1,5 @@
+from draughts_arena import DraughtsArena
+from draughts_board import DraughtsBoard
 from capture_art import portrait
 from knight_art import knight
 from menu_art import chibi_queen
@@ -24,7 +26,7 @@ from tkinter import filedialog
 import chess
 import chess.engine
 from PIL import Image, ImageTk, ImageDraw
-from queen_scene import QueenScene
+from queen_scene import QueenScene, play_laugh
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -198,6 +200,7 @@ class App:
                 except OSError:
                     pass
         self.config_path=profile/"preferences.json"
+        self.checkers_presses=0
         self.encounter_path=local_data/"ChesscadeEncounters"
         legacy_encounters=local_data/"Gambit67Encounters"
         main_class="build/classes/java/main/Main.class"
@@ -328,7 +331,27 @@ class App:
         return "break"
 
     def alert(self,title,text):
-        self.dialog(title,text,"OK")
+        previous=self.root.focus_get()
+        card=tk.Frame(self.root,bg=CARD,padx=26,pady=19,highlightthickness=1,
+                      highlightbackground="#615375")
+        card.place(relx=.5,rely=.5,anchor="center")
+        card.lift()
+        label(card,title,17,MINT,True).pack()
+        message=label(card,text,11,PAPER)
+        message.configure(wraplength=max(220,min(420,self.root.winfo_width()-90)))
+        message.pack(pady=(10,16))
+        okay=button(card,"OK",card.destroy,True)
+        okay.pack()
+        def dismiss(event):
+            card.destroy()
+            return "break"
+        for key in ("Return","KP_Enter","Escape"):
+            okay.bind(f"<{key}>",dismiss)
+        card.grab_set()
+        okay.focus_set()
+        self.root.wait_window(card)
+        if previous is not None and self.root.winfo_exists() and previous.winfo_exists():
+            previous.focus_set()
 
     def ask(self,title,text):
         return self.dialog(title,text,"Подтвердить",cancel=True)
@@ -439,7 +462,7 @@ class App:
         menu.place(relx=.5,rely=.5,anchor="center")
         emblem=self.brand_images[0]
         tk.Label(menu,image=emblem,bg=CARD,bd=0).pack(fill="x",ipadx=66,pady=(0,14))
-        for title,action in [("Новая партия",self.setup),("Выбрать бой",self.catalog),("Практика",self.drills),("Настройки",self.settings),("Выход",self.close)]:
+        for title,action in [("Новая партия",self.setup),("Выбрать бой",self.catalog),("Практика",self.drills),("Шашки",self.checkers),("Настройки",self.settings),("Выход",self.close)]:
             item=HomeButton(menu,title,action)
             item.pack(fill="x",pady=4)
             if action==self.setup:
@@ -517,6 +540,9 @@ class App:
         NeonCheck(page,"Авторетрай после поражения",self.retry,command=command).pack(pady=8)
 
     def trial_avatar(self,key):
+        if key=="draughts":
+            with Image.open(Path(__file__).with_name("draughts-king.png")) as portrait_image:
+                return portrait_image.copy()
         if key==PIRATE_PATTERN:
             return captain(0)
         if key==KNIGHT_PATTERN:
@@ -552,6 +578,91 @@ class App:
                 tile.configure(height=3)
             tile.grid(row=i//columns,column=i%columns,sticky="nsew",padx=4,pady=4)
 
+    def boss_stamp(self,key):
+        if key in RAIDS:
+            return RAIDS[key][0]
+        if key in CAPTURE_NAMES:
+            return key
+        if isinstance(key,tuple) and key[0]=="primal" and key[1] in CAPTURE_NAMES:
+            return "primal-"+key[1]
+
+    def unlock_draughts(self):
+        marker=self.config_path.with_name("draughts-unlocked")
+        marker.parent.mkdir(parents=True,exist_ok=True)
+        marker.touch()
+
+    def draughts_table(self):
+        page=self.page("Шашки")
+        self.nav.add_command(label="Главное меню",command=self.home)
+        status=tk.StringVar(master=page)
+        label(page,"Русские шашки",20,PAPER,True).pack()
+        tk.Label(page,textvariable=status,bg=CARD,fg=MINT).pack()
+        actions=tk.Frame(page,bg=CARD)
+        actions.pack(side="bottom",pady=6)
+        button(actions,"Новая партия",self.draughts_table).pack(side="left",padx=4)
+        button(actions,"← Главное меню",self.home).pack(side="left",padx=4)
+        DraughtsBoard(page,status).pack(fill="both",expand=True)
+
+    def checkers(self):
+        if self.config_path.with_name("draughts-unlocked").is_file():
+            self.draughts_table()
+            return
+        if self.checkers_presses>=13:
+            self.checkers_queen()
+            return
+        folder=self.config_path.parent/"practice-wins"
+        bosses=[*RAIDS,*CAPTURE_NAMES,*(("primal",p) for p in CAPTURE_NAMES)]
+        if not all((folder/self.boss_stamp(k)).is_file() for k in bosses):
+            self.checkers_presses+=1
+            clues={11:"возможно королева что-то знает про шашки....",
+                   12:"королева наверняка знает куда делись шашки",
+                   13:"королева ТОЧНО знает где шашки"}
+            self.alert("Шашки",clues.get(self.checkers_presses,"В игре нет шашек"))
+            return
+        page=self.page("Шашечный король")
+        self.nav.add_command(label="Главное меню",command=self.home)
+        label(page,"Шашечный король",20,PAPER,True).pack()
+        field=tk.Frame(page,bg=INK)
+        field.pack(fill="both",expand=True)
+        button(page,"← Главное меню",self.home).pack()
+        def finish(ok):
+            if not ok:
+                self.defeat_screen("Шашечный король",self.checkers,king=True)
+                return
+            self.unlock_draughts()
+            result=self.page("Результат")
+            label(result,"Шашечный король",24,PAPER,True).pack(pady=16)
+            label(result,"Победа" if ok else "Поражение",18,MINT if ok else GOLD).pack()
+            button(result,"Играть в шашки" if ok else "Играть снова",self.checkers,True).pack(pady=8)
+            button(result,"← Главное меню",self.home).pack()
+        DraughtsArena(field,finish,self.sprint.get())
+
+    def checkers_queen(self):
+        page=self.page("Праймал ферзь")
+        self.nav.add_command(label="Главное меню",command=self.home)
+        field=tk.Frame(page,bg=INK)
+        field.pack(fill="both",expand=True)
+        button(page,"← Главное меню",self.home).pack(pady=6)
+
+        def finish(won):
+            if not won:
+                self.defeat_screen("Праймал ферзь",self.checkers_queen)
+                return
+            result=self.page("Праймал ферзь")
+            self.nav.add_command(label="Главное меню",command=self.home)
+            card=tk.Frame(result,bg=CARD,padx=22,pady=16)
+            card.place(relx=.5,rely=.5,anchor="center")
+            pose=arena.queen.poses[0]
+            avatar=ImageTk.PhotoImage(pose.resize((224,224),Image.Resampling.NEAREST),master=card)
+            portrait=tk.Label(card,image=avatar,bg=CARD)
+            portrait.image=avatar
+            portrait.pack()
+            label(card,"Праймал ферзь",18,MINT,True).pack()
+            text_block(card,"ты найдешь шашки на горе тел, ВСЕХ тел",14,PAPER).pack(pady=12)
+            button(card,"← Главное меню",self.home).pack()
+        arena=CaptureArena(field,dict(piece="q",primal=True,white=False,checkers_queen=True,
+                                      seed=random.randrange(1000000),sprint=self.sprint.get()),finish)
+
     def drills(self):
         page=self.page("Практика")
         self.nav.add_command(label="Главное меню",command=self.home)
@@ -559,6 +670,8 @@ class App:
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
         trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
         trials.extend((("primal",piece),"Праймал "+name.lower()) for piece,name in CAPTURE_NAMES.items())
+        if self.config_path.with_name("draughts-unlocked").is_file():
+            trials.append(("draughts","Шашечный король"))
         self.fight_tiles(page,trials,self.run_drill,avatars=True)
         self.retry_toggle(page)
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
@@ -573,6 +686,9 @@ class App:
         field=tk.Frame(page,bg=INK)
         field.pack(fill="both",expand=True,pady=8)
         button(page,"← К выбору боя" if from_catalog else "← К списку испытаний",back).pack(anchor="center")
+        if key=="draughts":
+            DraughtsArena(field,lambda ok:self.drill_result(key,name,ok),self.sprint.get())
+            return
         if primal or key in CAPTURE_NAMES:
             CaptureArena(field,dict(piece=key[1] if primal else key,primal=primal,white=random.choice((False,True)),seed=random.randrange(1000000),
                                     sprint=self.sprint.get()),lambda ok:self.drill_result(key,name,ok))
@@ -611,8 +727,49 @@ class App:
                 self.drill_job=self.root.after(frame_delay(now),tick)
         self.drill_job=self.root.after(16,tick)
 
+    def defeat_screen(self,name,restart,*,king=False,practice=False,back=None,scores=None):
+        page=self.page("Результат")
+        self.nav.add_command(label="Главное меню",command=self.home)
+        card=tk.Frame(page,bg=CARD)
+        card.place(relx=.5,rely=.5,anchor="center")
+        label(card,name,15,MUTED,True).pack()
+        filename="defeat-king.png" if king else "defeat-chess.png"
+        with Image.open(Path(__file__).with_name(filename)) as image:
+            image.thumbnail((460,185),Image.Resampling.LANCZOS)
+            emblem=ImageTk.PhotoImage(image,master=card)
+        art=tk.Label(card,image=emblem,bg=CARD,bd=0)
+        art.image=emblem
+        art.pack(pady=(6,16))
+        if scores is not None:
+            label(card,f"Белые  {scores[1]}  ·  {scores[0]}  Чёрные",14,PAPER,True).pack()
+        again=button(card,"Играть снова",restart,True)
+        again.configure(font=("Segoe UI",16,"bold"),padx=42,pady=11)
+        again.pack()
+        if practice:
+            def toggle():
+                if self.drill_job is not None:
+                    self.root.after_cancel(self.drill_job)
+                    self.drill_job=None
+                if self.retry.get():
+                    self.drill_job=self.root.after(1000,restart)
+            self.retry_toggle(card,toggle)
+            toggle()
+        if back:
+            button(card,"← К списку",back).pack(pady=4)
+        button(page,"← Главное меню",self.home).place(relx=0,rely=1,anchor="sw")
+        again.focus_set()
+
     def drill_result(self,key,name,success,from_catalog=False,scores=None):
+        if success and key=="draughts":self.unlock_draughts()
+        if success and not from_catalog and (stamp:=self.boss_stamp(key)):
+            folder=self.config_path.parent/"practice-wins"
+            folder.mkdir(parents=True,exist_ok=True)
+            (folder/stamp).touch()
         back=self.catalog if from_catalog else self.drills
+        if not success and (scores is None or scores[0]!=scores[1]):
+            self.defeat_screen(name,lambda:self.run_drill(key,name,from_catalog),
+                               king=key=="draughts",practice=True,back=back,scores=scores)
+            return
         page=self.page("Результат")
         self.nav.add_command(label="Выбор боя" if from_catalog else "Практика",command=back)
         card=tk.Frame(page,bg="#26213b",padx=36,pady=28,highlightthickness=1,
@@ -659,6 +816,7 @@ class App:
         if key in RAIDS:
             self.run_drill(key,name,from_catalog=True)
             return
+        self.catalog_trial=(key,name)
         page=self.page("Бой")
         self.nav.add_command(label="Выбор боя",command=self.leave_catalog_fight)
         if isinstance(key,int):
@@ -685,7 +843,10 @@ class App:
     def practice_done(self,success):
         self.training=False
         self.clear_event()
-        self.catalog("Победа" if success else "Бой завершён")
+        if success:self.catalog("Победа")
+        else:
+            key,name=self.catalog_trial
+            self.defeat_screen(name,lambda:self.practice(key,name),back=self.catalog)
 
     def clean(self):
         for child in self.side.winfo_children():
@@ -964,43 +1125,7 @@ class App:
         if event["kind"]=="queen_laugh":
             view=self.arena=tk.Canvas(self.surface,bg=INK,highlightthickness=0)
             view.place(relwidth=1,relheight=1)
-            queen=QueenScene(not side)
-            frames=[]
-            for mouth in (0,1,2,1):
-                face=queen.poses[67].crop((52,14,95,65))
-                ImageDraw.Draw(face).ellipse((26,34,29,34+mouth),fill="#312934")
-                frames.append(ImageTk.PhotoImage(face.resize((172,204),Image.Resampling.NEAREST),master=view))
-            glyphs={"H":("101","101","111","101","101"),
-                    "A":("010","101","111","101","101"),
-                    "-":("000","000","111","000","000")}
-            speech=[]
-            for word in ("HA","HA-HA"):
-                sprite=Image.new("RGBA",(4*len(word)-1,5))
-                for col,char in enumerate(word):
-                    for row,line in enumerate(glyphs[char]):
-                        for x,bit in enumerate(line):
-                            if bit=="1":sprite.putpixel((4*col+x,row),(255,247,236,255))
-                speech.append(ImageTk.PhotoImage(sprite.resize((sprite.width*3,15),Image.Resampling.NEAREST),master=view))
-            started=time.monotonic()
-            def laugh():
-                if self.active_event!=ident:return
-                now=time.monotonic()
-                elapsed=now-started
-                beat=elapsed/.32
-                cx,cy=view.winfo_width()/2,view.winfo_height()/2
-                bob=-6*math.sin(math.pi*beat)**2
-                view.delete("all")
-                view.create_image(cx,cy+bob,image=frames[int(beat*4)%4])
-                for burst in range(5):
-                    age=elapsed-(burst+.25)*.32
-                    if 0<=age<.65:
-                        # Mouth at (28,35) in the 43x51 portrait, shown at 4x.
-                        x=cx+26+min(125,cx*.55)*age/.65
-                        y=cy+38-3-80*age-50*age*age
-                        view.create_image(x,y,image=speech[burst%2],anchor="w")
-                if elapsed<1.8:view.after(frame_delay(now),laugh)
-                elif self.role!="guest":respond(True)
-            laugh()
+            play_laugh(view,QueenScene(not side),lambda:respond(True) if self.role!="guest" else None)
             return
         if self.role!="local" and side!=(self.role!="guest"):
             self.wait_overlay("Соперник решает судьбу партии")
@@ -1290,7 +1415,9 @@ class App:
                         dead=(self.duel.step(min(.075,dt),directions,clock_dt=dt) if isinstance(self.duel,Survival)
                               else self.duel.step(min(.075,dt),directions))
                         self.duel_time=now
-                        if dead or (isinstance(self.duel,(Survival,PirateRaid)) and self.duel.complete):
+                        timed_complete=(g.event["kind"]!="survival"
+                                        and isinstance(self.duel,(Survival,PirateRaid)) and self.duel.complete)
+                        if dead or timed_complete:
                             if isinstance(self.duel,Circuit): g.end_circuit(self.duel.scores)
                             else: g.end_survival(dead)
                             self.schedule()

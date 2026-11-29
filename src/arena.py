@@ -51,25 +51,37 @@ class Arena(tk.Canvas):
         self.phase = self.rng.uniform(0, 2)
         self.start = self.previous = time.monotonic()
         self.timer = None
+        self.resolved=False
+        self.window=self.winfo_toplevel()
+        self.space_binding=None
+        if event["kind"] in ("qte","duel"):
+            self.space_binding=self.window.bind("<KeyPress-space>",self.space_strike,add="+")
+            self.bind("<KeyPress-space>",self.space_strike)
         self.bind("<KeyPress>", self.key)
         self.bind("<KeyRelease>", lambda e: self.keys.discard(movement_key(e)))
         self.bind("<FocusOut>", lambda _: self.keys.clear())
         self.bind("<Button-1>", lambda _: self.strike())
         self.bind("<Destroy>", self.cancel)
-        self.bind("<Map>",lambda _: self.focus_set())
+        self.bind("<Map>",lambda _: self.after_idle(self.focus_set))
         self.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.focus_set()
         self.tick()
 
+    def space_strike(self,event):
+        if self.winfo_viewable() and self.grab_current() is None:
+            self.strike()
+            return "break"
+
     def cancel(self, _):
+        if self.space_binding:
+            self.window.unbind("<KeyPress-space>",self.space_binding)
+            self.space_binding=None
         if self.timer:
             self.after_cancel(self.timer)
             self.timer = None
 
     def key(self, e):
         self.keys.add(movement_key(e))
-        if e.keysym == "space":
-            self.strike()
 
     def marker(self, elapsed):
         return .5 + .5 * math.sin(3.3 * elapsed + self.phase)
@@ -77,7 +89,8 @@ class Arena(tk.Canvas):
     def strike(self):
         self.focus_set()
         t = time.monotonic() - self.start
-        if self.event["kind"] in ("qte","duel") and t > .3:
+        if self.event["kind"] in ("qte","duel") and not self.resolved and t > .3:
+            self.resolved=True
             self.done(abs(self.marker(t) - self.target) <= .15 and t < 5)
 
     def tick(self):

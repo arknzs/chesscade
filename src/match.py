@@ -116,6 +116,8 @@ class Match:
 
     def end_survival(self,dead):
         if not self.event or self.event["kind"] not in ("survival","duel","arena"): return
+        if self.event["kind"]=="survival" and not dead:
+            return
         event,self.event=self.event,None
         if event["kind"]!="survival":
             if event["kind"]=="arena":
@@ -126,13 +128,13 @@ class Match:
             if not self.result and event["move"] and self.board.turn not in dead:
                 self.commit(chess.Move.from_uci(event["move"]))
             return
-        if not dead: return
         if len(dead)==2:
             self.notice="Одновременное поражение · ничья"
         else:
             winner=1-dead[0]
-            self.hp[winner]=MAX_ENERGY
-            self.notice=("Белые" if winner else "Чёрные")+" восполнили энергию до 5"
+            self.hp[winner]=min(MAX_ENERGY,self.hp[winner]+1)
+            side="Белые" if winner else "Чёрные"
+            self.notice=f"{side} выиграли бой за энергию · сердца: {self.hp[winner]}/{MAX_ENERGY}"
 
     def end_circuit(self,scores):
         if not self.event or self.event["kind"]!="maze": return

@@ -1,5 +1,6 @@
 """Monochrome character animation and katana effects for the primal queen."""
 import math
+import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
@@ -139,3 +140,56 @@ class QueenScene:
         if age>=0:
             self.wave(canvas,edge,lane,age,pt,s)
         self.sprite(canvas,(x,y),side_size,frame,mirror=mirror,opacity=opacity)
+
+
+def play_laugh(view,queen,done,hint=False):
+    frames=[]
+    for mouth in (0,1,2,1):
+        face=queen.poses[67].crop((52,14,95,65))
+        ImageDraw.Draw(face).ellipse((26,34,29,34+mouth),fill="#312934")
+        frames.append(ImageTk.PhotoImage(face.resize((172,204),Image.Resampling.NEAREST),master=view))
+    glyphs={"H":("101","101","111","101","101"),
+            "A":("010","101","111","101","101"),
+            "-":("000","000","111","000","000")}
+    glyphs.update({c:bits.split("/") for c,bits in {
+        "я":"011/101/011/101/101","с":"000/011/100/100/011",
+        "л":"000/011/101/101/101","ы":"000/10001/11001/10101/11001",
+        "ш":"00000/10101/10101/10101/11111","а":"000/010/001/111/011",
+        "в":"000/110/101/110/111","и":"000/101/101/111/101",
+        "г":"000/111/100/100/100","р":"000/110/101/110/100",
+        "е":"000/010/101/110/011","т":"000/111/010/010/010",
+        "ь":"000/100/110/101/110","к":"000/101/110/110/101"," ":"00/00/00/00/00"
+    }.items()})
+    speech=[]
+    for word in (("HA","HA-HA","я слышала в игре есть шашки") if hint else ("HA","HA-HA")):
+        sprite=Image.new("RGBA",(sum(len(glyphs[c][-1])+1 for c in word)-1,5))
+        offset=0
+        for char in word:
+            for row,line in enumerate(glyphs[char]):
+                for x,bit in enumerate(line):
+                    if bit=="1":sprite.putpixel((offset+x,row),(255,247,236,255))
+            offset+=len(glyphs[char][-1])+1
+        speech.append(ImageTk.PhotoImage(sprite.resize((sprite.width*3,15),Image.Resampling.NEAREST),master=view))
+    started=time.monotonic()
+    def laugh():
+        now=time.monotonic()
+        elapsed=now-started
+        beat=elapsed/.32
+        cx,cy=view.winfo_width()/2,view.winfo_height()/2
+        bob=-6*math.sin(math.pi*beat)**2
+        view.delete("all")
+        view.create_image(cx,cy+bob,image=frames[int(beat*4)%4])
+        for burst in range(5):
+            age=elapsed-(burst+.25)*.32
+            if 0<=age<.65:
+                # Mouth at (28,35) in the 43x51 portrait, shown at 4x.
+                x=cx+26+min(125,cx*.55)*age/.65
+                y=cy+38-3-80*age-50*age*age
+                view.create_image(x,y,image=speech[burst%2],anchor="w")
+        if hint and elapsed>=1.7:
+            offset=min(1.,(elapsed-1.7)/.5)
+            x=max(0,min(cx+26+18*offset,view.winfo_width()-speech[2].width()-8))
+            view.create_image(x,cy+35-34*offset,image=speech[2],anchor="w")
+        if elapsed<(4.7 if hint else 1.8):view.after(16,laugh)
+        else:done()
+    laugh()
