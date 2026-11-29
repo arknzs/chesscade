@@ -1,3 +1,8 @@
+from capture_art import portrait
+from knight_art import knight
+from menu_art import chibi_queen
+from pirates import captain
+from primal import primal_portrait
 import math
 import json
 from soundtrack import Soundtrack
@@ -362,37 +367,27 @@ class App:
         win.bind("<Escape>",lambda _:win.destroy())
         win.update_idletasks()
         win.geometry("+%d+%d"%(self.root.winfo_rootx()+40,self.root.winfo_rooty()+65))
-        self.reveal_dialog(win)
         win.grab_set()
         (entry or okay).focus_set()
         self.root.wait_window(win)
         return result
 
-    def reveal_dialog(self,window):
-        if not self.motion.get():
-            return
-        start=time.monotonic()
-        def fade():
-            t=min(1,(time.monotonic()-start)/.16)
-            window.attributes("-alpha",.82+.18*t*t*(3-2*t))
-            if t<1:window.after(15,fade)
-        fade()
-
     def transition(self,page=None):
         if getattr(self,"transition_job",None) is not None:
             self.root.after_cancel(self.transition_job)
         self.transition_job=None
-        if not self.motion.get():
-            self.root.attributes("-alpha",1.0)
+        if page is None or not self.motion.get():
             return
         started=time.monotonic()
         def animate():
+            self.transition_job=None
+            if not page.winfo_exists():
+                return
             t=min(1,(time.monotonic()-started)/.25)
             remaining=1-t*t*(3-2*t)
-            self.root.attributes("-alpha",1-.075*remaining)
-            if page is not None and page.winfo_exists():
-                page.place_configure(y=round(6*remaining))
-            self.transition_job=self.root.after(15,animate) if t<1 else None
+            page.place_configure(y=round(6*remaining))
+            if t<1:
+                self.transition_job=self.root.after(15,animate)
         animate()
 
     def page(self,title):
@@ -521,20 +516,51 @@ class App:
     def retry_toggle(self,page,command=None):
         NeonCheck(page,"Авторетрай после поражения",self.retry,command=command).pack(pady=8)
 
+    def trial_avatar(self,key):
+        if key==PIRATE_PATTERN:
+            return captain(0)
+        if key==KNIGHT_PATTERN:
+            return knight(0)
+        primal=isinstance(key,tuple)
+        piece=key[1] if primal else key
+        if piece=="q":
+            return chibi_queen(primal)
+        if piece in CAPTURE_NAMES:
+            base=portrait(piece,not primal,0)
+            return primal_portrait(base,piece,False,0) if primal else base
+        return None
+
+    def fight_tiles(self,page,items,select,*,avatars=False):
+        grid=tk.Frame(page,bg=CARD)
+        grid.pack(fill="x",pady=5)
+        columns=5
+        for col in range(columns):
+            grid.columnconfigure(col,weight=1,uniform="fight")
+        for i,(key,name) in enumerate(items):
+            tile=button(grid,name,lambda k=key,n=name:select(k,n))
+            tile.configure(anchor="center",wraplength=125,padx=5,pady=5)
+            if avatars:
+                image=self.trial_avatar(key)
+                if image is None:
+                    emblem=self.banner_images[0]
+                else:
+                    image.thumbnail((48,48),Image.Resampling.LANCZOS)
+                    emblem=ImageTk.PhotoImage(image,master=tile)
+                tile.portrait=emblem
+                tile.configure(image=emblem,compound="top",height=69)
+            else:
+                tile.configure(height=3)
+            tile.grid(row=i//columns,column=i%columns,sticky="nsew",padx=4,pady=4)
+
     def drills(self):
         page=self.page("Практика")
         self.nav.add_command(label="Главное меню",command=self.home)
         label(page,"Практика QTE",24,PAPER,True).pack(anchor="center")
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
-        self.retry_toggle(page)
         trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
         trials.extend((("primal",piece),"Праймал "+name.lower()) for piece,name in CAPTURE_NAMES.items())
-        grid=tk.Frame(page,bg=CARD)
-        grid.pack(fill="x")
-        for i,(key,name) in enumerate(trials):
-            grid.columnconfigure(i%3,weight=1,uniform="drills")
-            button(grid,name,lambda k=key,n=name:self.run_drill(k,n)).grid(
-                row=i//3,column=i%3,sticky="ew",padx=3,pady=3)
+        self.fight_tiles(page,trials,self.run_drill,avatars=True)
+        self.retry_toggle(page)
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
 
     def run_drill(self,key,name,from_catalog=False):
@@ -626,11 +652,7 @@ class App:
                  ("Muffet","muffet"),("Mettaton EX","ex"),("Mettaton NEO","neo"),("Asriel","asriel")])]
         for heading,items in groups:
             label(page,heading,12,MINT,True).pack(anchor="center",pady=(6,3))
-            grid=tk.Frame(page,bg=CARD)
-            grid.pack(fill="x")
-            for i,(name,key) in enumerate(items):
-                grid.columnconfigure(i%3,weight=1,uniform="tiles")
-                button(grid,name,lambda k=key,n=name:self.practice(k,n)).grid(row=i//3,column=i%3,sticky="ew",padx=3,pady=3)
+            self.fight_tiles(page,[(key,name) for name,key in items],self.practice)
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
 
     def practice(self,key,name):
@@ -1006,7 +1028,6 @@ class App:
             x=self.root.winfo_rootx()+(self.root.winfo_width()-panel.winfo_reqwidth())//2
             y=self.root.winfo_rooty()+(self.root.winfo_height()-panel.winfo_reqheight())//2
             panel.geometry(f"{x:+d}{y:+d}")
-            self.reveal_dialog(panel)
             panel.deiconify()
             panel.lift()
             panel.grab_set()

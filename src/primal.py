@@ -8,6 +8,9 @@ HELMET_WINDUP=.32
 HELMET_FLIGHT=2.6
 
 
+SLASH_END = .78
+
+
 class PrimalAttacks:
     def __init__(self):
         self.next_special=3.
@@ -23,7 +26,7 @@ class PrimalAttacks:
         now=m.time
         if self.wall and now>=self.wall[-1]:self.wall=None
         if self.jump and now>=self.jump[2]+.85:self.jump=None
-        if self.slash and now>=self.slash[2]+.78:self.slash=None
+        if self.slash and now>=self.slash[2]+SLASH_END:self.slash=None
         if self.flight and now>=self.flight[0]+HELMET_FLIGHT+.16:self.flight=None
         self.spears=[(x,y+dt*105) for x,y in self.spears if y<214]
         if self.spear_pending and self.throw_at<=now:
@@ -76,12 +79,14 @@ class PrimalAttacks:
         a,b,c,d,_=self.wall
         return a-4<x<c+4 and b-4<y<d+4
 
+    def slash_hits(self,m):
+        if not self.slash:
+            return False
+        edge,lane,impact=self.slash
+        cross=m.x if edge%2==0 else m.y
+        return impact<=m.time<impact+.5 and lane-4<cross<lane+44
+
     def damage(self,m):
-        if self.slash:
-            edge,lane,impact=self.slash
-            cross=m.x if edge%2==0 else m.y
-            if impact<=m.time<impact+.5 and lane-4<cross<lane+44:
-                m.hp=0
         pos=self.helmet(m.time)
         return (pos is not None and math.dist(pos,(m.x,m.y))<7) or any(abs(m.x-x)<6 and abs(m.y-y)<13 for x,y in self.spears)
 

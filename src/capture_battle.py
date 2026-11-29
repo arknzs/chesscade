@@ -7,7 +7,7 @@ from PIL import Image, ImageTk
 
 from arena import GOLD, MINT, PAPER, frame_delay
 from capture_art import portrait
-from primal import HELMET_FLIGHT, JUMP_DURATION, PrimalAttacks, officer_helmet, primal_portrait
+from primal import HELMET_FLIGHT, JUMP_DURATION, SLASH_END, PrimalAttacks, officer_helmet, primal_portrait
 from survival import DuelView
 from queen_scene import QueenScene
 
@@ -59,6 +59,7 @@ class CaptureFight:
         self.time=0.
         self.next_attack=1.35 if piece=="p" else .55
         self.invulnerable=0.
+        self.defeat_at=None
         self.stones=[]
         self.zones=[]
         self.reservations=[]
@@ -138,6 +139,8 @@ class CaptureFight:
 
     def step(self,dt,direction):
         self.time+=dt
+        if self.defeat_at is not None:
+            return False if self.time>=self.defeat_at else None
         if self.primal:
             self.primal.update(self,dt)
             if self.piece=="q" and ((self.primal.slash and self.time<self.primal.slash[2]+.5) or self.primal.next_special+.6-self.time<=1):
@@ -154,7 +157,12 @@ class CaptureFight:
         hit=not(5<self.x<195 and 5<self.y<195)
         self.zones=[(t,p) for t,p in self.zones if self.time<t+.85]
         hit|=any(self.time>=t and touches(self.x,self.y,p) for t,p in self.zones)
-        if self.primal:hit|=self.primal.damage(self)
+        if self.primal:
+            if self.primal.slash_hits(self):
+                self.hp=0
+                self.defeat_at=self.primal.slash[2]+SLASH_END
+                return None
+            hit|=self.primal.damage(self)
         for stone in self.stones:
             stone[0]+=stone[2]*dt
             stone[1]+=stone[3]*dt
@@ -287,7 +295,8 @@ class CaptureArena(DuelView):
             rect(x-2,y-2,x,y,fill=PAPER,outline="")
         if m.time<m.invulnerable and phase:
             self.create_oval(*pt(m.x-6,m.y-6),*pt(m.x+6,m.y+6),outline=MINT,width=2)
-        draw_king(self,*pt(m.x,m.y),12*s,True)
+        if m.defeat_at is None:
+            draw_king(self,*pt(m.x,m.y),12*s,True)
         if m.piece=="q" or special:
             self.create_text(*(pt(198,-29) if self.queen else pt(100,212)),anchor="e" if self.queen else "center",text="♥ "*m.hp+"♡ "*(3-m.hp),fill="#f57898",font=("Segoe UI",max(9,int(10*s)),"bold"))
         else:
