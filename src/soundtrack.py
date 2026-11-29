@@ -23,6 +23,7 @@ class Soundtrack:
             directory=directory/"music"
         self.tracks=sorted(directory.glob("ambient*.wav"))
         self.raid_tracks={name:directory/f"{name}-ambient.wav" for name in ("pirates","knight")}
+        self.raid_tracks["queen"]=directory/"queen-main-theme.wav"
         self.raid_name=None
         self.raid_sounds={}
         self.raid_channel=None

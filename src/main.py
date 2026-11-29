@@ -637,6 +637,15 @@ class App:
             button(result,"← Главное меню",self.home).pack()
         DraughtsArena(field,finish,self.sprint.get())
 
+    def capture_arena(self,parent,event,done):
+        if event["piece"]!="q":
+            return CaptureArena(parent,event,done)
+        self.raid_music="queen"
+        def finish(success):
+            self.raid_music=None
+            done(success)
+        return CaptureArena(parent,event,finish)
+
     def checkers_queen(self):
         page=self.page("Праймал ферзь")
         self.nav.add_command(label="Главное меню",command=self.home)
@@ -660,7 +669,7 @@ class App:
             label(card,"Праймал ферзь",18,MINT,True).pack()
             text_block(card,"ты найдешь шашки на горе тел, ВСЕХ тел",14,PAPER).pack(pady=12)
             button(card,"← Главное меню",self.home).pack()
-        arena=CaptureArena(field,dict(piece="q",primal=True,white=False,checkers_queen=True,
+        arena=self.capture_arena(field,dict(piece="q",primal=True,white=False,checkers_queen=True,
                                       seed=random.randrange(1000000),sprint=self.sprint.get()),finish)
 
     def drills(self):
@@ -690,7 +699,7 @@ class App:
             DraughtsArena(field,lambda ok:self.drill_result(key,name,ok),self.sprint.get())
             return
         if primal or key in CAPTURE_NAMES:
-            CaptureArena(field,dict(piece=key[1] if primal else key,primal=primal,white=random.choice((False,True)),seed=random.randrange(1000000),
+            self.capture_arena(field,dict(piece=key[1] if primal else key,primal=primal,white=random.choice((False,True)),seed=random.randrange(1000000),
                                     sprint=self.sprint.get()),lambda ok:self.drill_result(key,name,ok))
             return
         if key in (0,1):
@@ -1087,11 +1096,11 @@ class App:
                 self.arena.paint(self.duel.snapshot())
             elif self.mine() or (self.role=="bot" and event["kind"]=="mate"):
                 if event.get("primal"):
-                    self.arena=CaptureArena(self.surface,event,self.finish)
+                    self.arena=self.capture_arena(self.surface,event,self.finish)
                 elif event["kind"] in ("external","mate"):
                     self.launch_external()
                 elif event["kind"]=="capture_boss":
-                    self.arena=CaptureArena(self.surface,event,self.finish)
+                    self.arena=self.capture_arena(self.surface,event,self.finish)
                 else:
                     self.arena = Arena(self.surface,event,self.finish)
             else:
