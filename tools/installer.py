@@ -6,7 +6,7 @@ from msilib import schema, sequence
 root = Path(__file__).resolve().parents[1]
 dist = root / "build/package"
 db = msi.init_database(str(dist/"Chesscade-Setup.msi"), schema, "Chesscade",
-                       "{E34A9AB8-1EE1-4143-8F13-86B5E813AA46}", "1.9.3", "Chesscade")
+                       "{D8D4B561-DD6F-46EA-8CAA-35D80187C56B}", "2.1.12", "Chesscade")
 msi.add_data(db, "Property", [("INSTALLLEVEL","1"), ("ARPNOMODIFY","1"), ("LimitUI","1")])
 for table in sequence.tables:
     rows = [row for row in getattr(sequence,table) if row[2] > 0]
@@ -22,10 +22,11 @@ app.start_component("GameFiles",feature,flags=0,keyfile="Chesscade.exe",
 app.add_file("Chesscade.exe")
 app.add_file("Setup-Encounters.ps1",str(root/"tools/Setup-Encounters.ps1"))
 app.add_file("README.md",str(root/"README.md"))
-brand = msi.Directory(db,cab,app,"src","LogoDirectory","src")
-brand.start_component("Logo",feature,flags=0,keyfile="chesscade-logo.png",
-                      uuid="{869DA17E-1760-407F-B4FF-1D5F90ED552D}")
-brand.add_file("chesscade-logo.png",str(root/"src/chesscade-logo.png"))
+brand = msi.Directory(db,cab,app,"logo","LogoDirectory","logo")
+brand.start_component("Logo",feature,flags=0,keyfile="chesscade_emblem_grayscale.png",
+                      uuid="{164F6176-4CC8-4AE1-AD02-1840AA5B2DEF}")
+for name in ("chesscade_emblem_grayscale.png","chesscade_wordmark_grayscale.png"):
+    brand.add_file(name,str(root/"logo"/name))
 app.add_file("COPYING.txt",str(root/"licenses/chess-GPL-3.txt"))
 msi.add_data(db,"Shortcut",[("LaunchGame","ProgramMenuFolder","CHESSCAD|Chesscade",
                              "GameFiles","Game",None,None,None,None,None,None,"INSTALLDIR")])

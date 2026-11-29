@@ -1,8 +1,15 @@
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 
 def portrait(piece, white, frame):
     """Draw the heraldic bust on a small pixel grid before nearest-neighbour scaling."""
+    if piece=="q":
+        with Image.open(Path(__file__).with_name("regular_queen.png")) as sheet:
+            width=sheet.width//2
+            left=width if white else 0
+            return sheet.crop((left,0,left+width,sheet.height)).convert("RGBA")
     image = Image.new("RGBA", (48, 42))
     p = ImageDraw.Draw(image)
     light, steel, shade, cloth = (("#fff1ce","#bbb9c5","#656782","#368c93") if white else
@@ -53,13 +60,4 @@ def portrait(piece, white, frame):
             p.rectangle((22,16,24,22),fill=steel)
             plate([(27,27),(39,26),(41,35),(33,41),(27,37)],cloth)
             p.line((29,31,38,30),fill=gold,width=2)
-        else:
-            p.polygon([(15,12),(29,12),(32,18),(31,28),(27,25),(28,17),(17,17),(17,26),(13,28)],fill=leather)
-            plate([(13,8),(18,12),(22,4),(26,12),(32,7),(30,16),(15,16)],gold)
-            p.rectangle((21,12,24,15),fill=cloth)
-            plate([(16,29),(23,32),(30,28),(28,37),(23,40),(17,36)],light)
-            x=39-frame%2
-            plate([(x-2,28),(x,7),(x+3,3),(x+2,24),(x,29)],light)
-            p.line((x-5,27,x+4,28),fill=gold,width=2)
-            p.line((x-1,29,x-2,35),fill=leather,width=2)
     return image

@@ -31,7 +31,7 @@ class VolumeSlider(tk.Canvas):
             self.bind(event, lambda _: self.draw())
         self.bind("<Button-1>", self.point)
         self.bind("<B1-Motion>", self.point)
-        for key, change in (("Left", -1), ("Down", -1), ("Right", 1), ("Up", 1),
+        for key, change in (("Left", -1), ("Right", 1),
                             ("Prior", 10), ("Next", -10)):
             self.bind(f"<{key}>", lambda event, delta=change: self.set_level(self.value.get() + delta))
         self.bind("<Home>", lambda _: self.set_level(0))

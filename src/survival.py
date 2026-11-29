@@ -1,3 +1,4 @@
+from player_marker import draw_king
 from circuit import paint_maze
 from pirates import PiratePainter
 import math
@@ -228,10 +229,9 @@ class DuelView(tk.Canvas):
                 box(*bounds,GOLD)
         draw_danger_edges(self,x,y,scale,accent)
         for side,(px,py) in enumerate(frame["players"]):
-            if self.role=="practice" and not side:continue
+            if self.role in ("practice","bot") and not side:continue
             r=5 if side else 8
-            self.create_oval(x+(px-r)*scale,y+(py-r)*scale,x+(px+r)*scale,y+(py+r)*scale,
-                             fill=PAPER if side else "#142522",outline=MINT,width=2)
+            draw_king(self,x+px*scale,y+py*scale,(2*r+3)*scale,self.role=="local" or side==(self.role!="guest"))
         if circle_mode:return
         hint="Белые — WASD   ·   Чёрные — стрелки" if self.role=="local" else "Уклоняйтесь стрелками или WASD"
         self.create_text(w/2,h*.91,text=hint,fill=MINT,font=("Segoe UI",11))
