@@ -1,3 +1,4 @@
+from player_marker import draw_king
 import math
 import random
 
@@ -293,9 +294,8 @@ class PiratePainter:
                         b = y+row-len(sprite)/2
                         rect(a,b,a+pixel_x,b+1,"#ffffff")
         for side,(x,y) in enumerate(frame["players"]):
-            if role=="practice" and side==0:
+            if role in ("practice","bot") and side==0:
                 continue
-            canvas.create_oval(*point(x-RADIUS,y-RADIUS),*point(x+RADIUS,y+RADIUS),
-                               fill=PAPER if side else "#151225",outline=MINT,width=max(1,scale))
+            draw_king(canvas,*point(x,y),(2*RADIUS+4+2*(role=="local" and not side))*scale,role=="local" or side==(role!="guest"))
         hint = "Белые — WASD   ·   Чёрные — стрелки" if role=="local" else "Стрелки или WASD   ·   Уклоняйтесь от залпов"
         canvas.create_text(*point(100,217),text=hint,fill=MINT,font=("Segoe UI",max(7,int(6.5*scale))))

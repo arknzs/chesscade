@@ -2,6 +2,11 @@ import math
 
 from PIL import Image, ImageDraw
 
+JUMP_WARNING=.85
+JUMP_DURATION=JUMP_WARNING/1.5
+HELMET_WINDUP=.32
+HELMET_FLIGHT=2.6
+
 
 class PrimalAttacks:
     def __init__(self):
@@ -18,9 +23,9 @@ class PrimalAttacks:
         now=m.time
         if self.wall and now>=self.wall[-1]:self.wall=None
         if self.jump and now>=self.jump[2]+.85:self.jump=None
-        if self.slash and now>=self.slash[2]+.5:self.slash=None
-        if self.flight and now>=self.flight[0]+2.6:self.flight=None
-        self.spears=[(x,y+dt*105) for x,y in self.spears if y<207]
+        if self.slash and now>=self.slash[2]+.78:self.slash=None
+        if self.flight and now>=self.flight[0]+HELMET_FLIGHT+.16:self.flight=None
+        self.spears=[(x,y+dt*105) for x,y in self.spears if y<214]
         if self.spear_pending and self.throw_at<=now:
             self.spears.append((self.spear_x,0))
             self.spear_pending=False
@@ -39,29 +44,28 @@ class PrimalAttacks:
                 block={(i+a,j+b) for a in (0,1) for b in (0,1)}
                 x,y=i*20,j*20
                 if block & occupied or not any(px<x-8 or px>x+48 or py<y-8 or py>y+48 for px,py in escapes):continue
-                impact=now+.85
+                impact=now+JUMP_WARNING
                 self.jump=(x,y,impact)
                 m.zones.append((impact,[(x,y),(x+40,y),(x+40,y+40),(x,y+40)]))
                 m.reservations.append((impact+.85,block))
                 break
         elif m.piece=="b":
-            self.flight=(now,m.rng.choice((-1,1)),m.rng.uniform(68,80))
+            self.flight=(now+HELMET_WINDUP,m.rng.choice((-1,1)),m.rng.uniform(68,80))
         elif m.piece=="r":
-            for _ in range(40):
-                a=m.rng.randint(2,5)
-                w,h=m.rng.choice(((a,1),(1,a)))
-                x=m.rng.randint(1,9-w)*20
-                y=m.rng.randint(1,9-h)*20
-                if not (x-15<m.x<x+w*20+15 and y-15<m.y<y+h*20+15):
-                    self.wall=(x,y,x+w*20,y+h*20,now+2)
-                    break
+            horizontal=m.rng.choice((False,True))
+            cross=m.y if horizontal else m.x
+            lanes=[i*20 for i in range(1,9) if not i*20-15<cross<i*20+35]
+            lane=m.rng.choice(lanes)
+            bounds=(0,lane,200,lane+20) if horizontal else (lane,0,lane+20,200)
+            self.wall=(*bounds,now+2)
         elif m.piece=="q":
             self.slash=(m.rng.randrange(4),m.rng.randrange(9)*20,now+.6)
 
     def helmet(self,now):
         if not self.flight:return None
         start,sign,radius=self.flight
-        phase=(now-start)/1.3
+        if not start<=now<start+HELMET_FLIGHT:return None
+        phase=(now-start)/(HELMET_FLIGHT/2)
         u=min(1,max(0,phase if phase<1 else 2-phase))
         progress=u*u*(3-2*u)
         angle=math.pi*progress
@@ -79,12 +83,27 @@ class PrimalAttacks:
             if impact<=m.time<impact+.5 and lane-4<cross<lane+44:
                 m.hp=0
         pos=self.helmet(m.time)
-        return (pos is not None and math.dist(pos,(m.x,m.y))<7) or any(abs(m.x-x)<5 and abs(m.y-y)<11 for x,y in self.spears)
+        return (pos is not None and math.dist(pos,(m.x,m.y))<7) or any(abs(m.x-x)<6 and abs(m.y-y)<13 for x,y in self.spears)
+
+
+def officer_helmet(white):
+    image=Image.new("RGBA",(22,28))
+    p=ImageDraw.Draw(image)
+    light,steel,shade=("#fff1ce","#bbb9c5","#656782") if white else ("#b6bdde","#62617e","#34314e")
+    p.polygon([(0,16),(4,10),(11,0),(16,8),(20,16),(21,21),(17,25),(11,27),(5,24),(2,20)],fill=steel,outline=shade)
+    p.polygon([(1,16),(4,10),(11,0),(10,10),(6,15)],fill=light)
+    p.line([(11,3),(12,12),(20,16)],fill=light,width=2)
+    p.line([(3,17),(10,19),(19,16)],fill=shade,width=2)
+    p.line([(11,20),(11,25)],fill=light)
+    return image
 
 
 def primal_portrait(base,piece,white,phase):
     image=Image.new("RGBA",(62,50))
-    if piece!="q":image.alpha_composite(base,(6,7))
+    if piece=="b":
+        base=base.copy()
+        ImageDraw.Draw(base).rectangle((12,0,32,24),fill=(0,0,0,0))
+    image.alpha_composite(base,(6,7))
     p=ImageDraw.Draw(image)
     pale,ink="#f4eedc","#292538"
     light,dark=(pale,ink) if white else (ink,pale)
@@ -97,27 +116,21 @@ def primal_portrait(base,piece,white,phase):
             p.line((44,40,x,11),fill="#c09268",width=2)
             p.polygon([(x-2,12),(x+2,4),(x+2,13)],fill=pale)
         p.line([(40,35),(43,32),(x-1,23+phase*2)],fill="#d6a180",width=3)
+    elif piece=="b":
+        p.polygon([(22,23),(31,20),(36,25),(33,32),(26,34),(23,29)],fill="#dba88e",outline="#6c4f60")
+        p.line([(25,24),(29,22),(34,24)],fill="#443544",width=2)
+        if phase==0:
+            image.alpha_composite(officer_helmet(white),(18,5))
+        elif phase==1:
+            p.line([(37,34),(42,26),(39,18)],fill="#9297b0",width=4)
+            image.alpha_composite(officer_helmet(white),(30,1))
+        else:
+            hand=((48,25),(44,30),(42,17))[phase-2]
+            p.line([(36,34),(41,31),hand],fill="#9297b0",width=4)
+            p.rectangle((hand[0]-1,hand[1]-1,hand[0]+2,hand[1]+2),fill=pale)
     elif piece=="r":
         for x in (8,42):
             p.ellipse((x,31,x+11,44),fill="#ae776a",outline="#57445a")
             p.line((x+2,39,x+7,36),fill="#e1ae88",width=2)
             p.rectangle((x,29,x+10,34),fill="#8b8ea7",outline=dark)
-    elif piece=="q":
-        # Long silver hair, a cross-tipped crown, layered sleeves and a curved blade.
-        p.polygon([(19,18),(24,15),(22,28),(17,34),(11,34),(7,39),(2,39),(9,31),(15,29)],fill="#e2dde0")
-        p.line([(9,31),(14,31),(19,25)],fill="#9293a4",width=2)
-        p.polygon([(18,37),(34,36),(40,46),(33,48),(29,44),(25,49),(19,45),(13,48),(11,46)],fill=light,outline="#6b6878")
-        p.polygon([(22,19),(28,15),(36,20),(39,30),(47,39),(36,37),(31,28),(32,41),(26,33),(15,42),(19,28)],fill="#c4c5d1")
-        p.polygon([(22,22),(34,21),(32,30),(26,32),(23,28)],fill="#e2c2ae")
-        p.line((25,25,28,25),fill=ink)
-        p.polygon([(19,13),(23,17),(27,9),(31,16),(38,12),(35,20),(21,20)],fill=light,outline="#91909e")
-        p.line((28,5,28,12),fill=pale,width=2)
-        p.line((25,7,31,7),fill=pale,width=2)
-        p.polygon([(21,30),(29,33),(34,29),(42,41),(35,45),(25,40),(16,47),(12,41)],fill="#393648",outline="#b4b4c0")
-        p.line([(17,42),(26,36),(33,38),(42,32)],fill="#aaa1a5",width=2)
-        p.polygon([(25,32),(28,34),(26,37),(23,35)],fill=pale)
-        hand=[(30,32),(32,33),(34,34),(37,35),(40,32),(46,27)][phase]
-        p.line([(32,32),(34,38),hand],fill="#dad7d9",width=3)
-        if phase>=4:p.line([hand,(hand[0]+8,hand[1]-7),(min(61,hand[0]+15),hand[1]-16)],fill=pale,width=2)
-        else:p.line([(37,35),(41,32)],fill="#e3cf9d",width=2)
     return image

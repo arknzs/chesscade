@@ -1,16 +1,18 @@
+from player_marker import draw_king
 import math
 import random
 import time
 
 from PIL import Image, ImageTk
 
-from arena import GOLD, MINT, PAPER
+from arena import GOLD, MINT, PAPER, frame_delay
 from capture_art import portrait
-from primal import PrimalAttacks, primal_portrait
+from primal import HELMET_FLIGHT, JUMP_DURATION, PrimalAttacks, officer_helmet, primal_portrait
 from survival import DuelView
+from queen_scene import QueenScene
 
 
-NAMES={"p":"Пешка-рекрут","n":"Боевой конь","b":"Слон-офицер","r":"Страж ладьи","q":"Ферзь"}
+NAMES={"p":"Пешка","n":"Конь","b":"Слон","r":"Ладья","q":"Ферзь"}
 SIZE=200
 
 
@@ -50,7 +52,7 @@ class CaptureFight:
         self.rng=random.Random(seed)
         self.duration={"p":7,"n":10,"b":10,"r":10,"q":12}[piece]
         self.primal=PrimalAttacks() if primal else None
-        if primal:self.duration=15
+        if primal:self.duration=19 if piece=="q" else 15
         self.hp=3 if piece=="q" or primal else 1
         self.x=self.y=100.
         self.vx=self.vy=0.
@@ -138,7 +140,7 @@ class CaptureFight:
         self.time+=dt
         if self.primal:
             self.primal.update(self,dt)
-            if self.piece=="q" and (self.primal.slash or self.primal.next_special+.6-self.time<=1):
+            if self.piece=="q" and ((self.primal.slash and self.time<self.primal.slash[2]+.5) or self.primal.next_special+.6-self.time<=1):
                 self.next_attack=self.time+.25
         if self.time>=self.next_attack:self.attack()
         dx,dy,fast=direction
@@ -172,6 +174,7 @@ class CaptureArena(DuelView):
         super().__init__(parent,"practice")
         self.model=CaptureFight(event["piece"],event["seed"],event.get("primal",False))
         self.white=event["white"]
+        self.queen=QueenScene(self.white) if self.model.primal and self.model.piece=="q" else None
         self.sprint=event.get("sprint",True)
         self.done=done
         self.images=[]
@@ -194,39 +197,59 @@ class CaptureArena(DuelView):
             self.done(outcome)
             return
         self.draw()
-        self.job=self.after(16,self.tick)
+        self.job=self.after(frame_delay(now),self.tick)
 
     def draw(self):
         self.delete("all")
         m=self.model
         w,h=self.winfo_width(),self.winfo_height()
+        regular_queen=m.piece=="q" and not m.primal
         s=min(w/234,h/280)
+        if regular_queen:s=min(w/234,h/310)
         if s<.2:return
         left,top=(w-200*s)/2,(h-280*s)/2+60*s
+        if regular_queen:top=(h-310*s)/2+90*s
         def pt(x,y):return left+x*s,top+y*s
         def rect(x,y,a,b,**kw):self.create_rectangle(*pt(x,y),*pt(a,b),**kw)
         special=m.primal
         dim=max(2,round((65 if special else 50)*s))
-        if self.image_size!=dim:
+        if regular_queen:dim=max(2,round(78*s))
+        if not self.queen and self.image_size!=dim:
             self.images=[]
-            for i in range(6 if special and m.piece=="q" else 3):
+            count=5 if special and m.piece=="b" else 3
+            if regular_queen:count=1
+            for i in range(count):
                 art=portrait(m.piece,self.white,i%3)
                 if special:art=primal_portrait(art,m.piece,self.white,i)
-                self.images.append(ImageTk.PhotoImage(art.resize((dim,round(dim*art.height/art.width)),Image.Resampling.NEAREST),master=self))
+                size=(max(1,round(dim*art.width/art.height)),dim) if regular_queen else (dim,round(dim*art.height/art.width))
+                self.images.append(ImageTk.PhotoImage(art.resize(size,Image.Resampling.NEAREST),master=self))
             self.image_size=dim
+            if special and m.piece=="b":
+                helmet=officer_helmet(self.white)
+                square=Image.new("RGBA",(36,36))
+                square.alpha_composite(helmet,(7,4))
+                extent=max(1,round(17*s))
+                self.helmet_frames=[ImageTk.PhotoImage(square.rotate(i*45).resize((extent,extent),Image.Resampling.NEAREST),master=self) for i in range(8)]
         phase=int(m.time*5)%3
         if special and m.piece=="p":phase=1 if special.throw_at-.45<m.time<special.throw_at else 2 if 0<=m.time-special.throw_at<.25 else 0
-        if special and m.piece=="q":phase=int((m.time*3)%2)
+        if special and m.piece=="b":
+            phase=0
+            if special.flight:
+                age=m.time-special.flight[0]
+                phase=1 if age<0 else 2 if age<.18 else 3 if age<HELMET_FLIGHT-.16 else 4
         traveling=special and (special.slash or special.jump)
         avatar_x=100
         if special and m.piece=="p" and -.45<=m.time-special.throw_at<.55:
             age=m.time-special.throw_at
             blend=max(0,min(1,(age+.45)/.23,(.55-age)/.3))
             avatar_x+=(special.spear_x-100-17)*blend
-        if not traveling:self.create_image(*pt(avatar_x,-32+(phase==1)),image=self.images[phase])
-        title=("Праймал · " if special else "")+NAMES[m.piece]
-        self.create_text(*pt(69,-20),anchor="e",text=title,fill=PAPER,font=("Segoe UI",max(7,int(6*s)),"bold"))
-        self.create_text(*pt(198,-20),anchor="e",text=f"{math.ceil(m.duration-m.time):02d} с",fill=MINT,font=("Consolas",max(8,int(9*s)),"bold"))
+        if regular_queen:
+            x,y=pt(100,-45)
+            self.create_image(x,y+min(1.,s*.65)*math.sin(m.time*2.15),image=self.images[0])
+        elif not traveling and not self.queen:self.create_image(*pt(avatar_x,-32+(phase==1)),image=self.images[phase])
+        title="Праймал "+NAMES[m.piece].lower() if special else NAMES[m.piece]
+        self.create_text(*(pt(0,-42) if self.queen else pt(69,-20)),anchor="w" if self.queen else "e",text=title,fill=PAPER,font=("Segoe UI",max(7,int(6*s)),"bold"))
+        self.create_text(*pt(198,-42 if self.queen else -20),anchor="e",text=f"{math.ceil(m.duration-m.time):02d} с",fill=MINT,font=("Consolas",max(8,int(9*s)),"bold"))
         rect(0,0,200,200,fill="#211d34",outline="#ee819a",width=max(1,2*s))
         for x in range(20,200,20):
             for y in range(20,200,20):
@@ -244,35 +267,28 @@ class CaptureArena(DuelView):
                         rect(max(a,x),y,min(c,x+12),min(d,y+5),fill="#776775",outline="#483b50")
             if special.jump:
                 x,y,t=special.jump
-                u=max(0,min(1,(m.time-t+.85)/.85))
+                u=max(0,min(1,(m.time-t+JUMP_DURATION)/JUMP_DURATION))
                 self.create_image(*pt(100+(x+20-100)*u,-30+(y+50)*u-32*math.sin(math.pi*u)),image=self.images[phase])
-            if special.slash:
-                edge,lane,t=special.slash
-                active=m.time>=t
-                bounds=(lane,0,lane+40,200) if edge%2==0 else (0,lane,200,lane+40)
-                rect(*bounds,outline=GOLD,fill="#ff7a91" if active else "",width=2)
-                for k in range(0,200,20):
-                    for band in (lane,lane+20):
-                        tile=(band,k,band+20,k+20) if edge%2==0 else (k,band,k+20,band+20)
-                        rect(*tile,fill="",outline="#ffc2be" if active else "#82646c")
-                u=min(1,max(0,(m.time-t+.6)/.22))
-                thrust=18+max(0,1-abs((m.time-t-.10)/.10))*60
-                target=[(lane+20,thrust),(200-thrust,lane+20),(lane+20,200-thrust),(thrust,lane+20)][edge]
-                pose=min(5,4+int((m.time-t)*14)) if active else min(3,int(u*3))
-                self.create_image(*pt(100+(target[0]-100)*u,-32+(target[1]+32)*u),image=self.images[pose])
+            if self.queen:self.queen.draw(self,m,pt,s)
             helmet=special.helmet(m.time)
             if helmet:
                 x,y=helmet
-                self.create_polygon(*pt(x-6,y+4),*pt(x+1,y-8),*pt(x+6,y+4),fill="#acb4c8",outline=GOLD)
+                age=m.time-special.flight[0]
+                self.create_image(*pt(x,y),image=self.helmet_frames[int(age*24)%8])
+            elif special.flight and m.piece=="b" and phase==4:
+                start,sign,radius=special.flight
+                u=min(1,(m.time-start-HELMET_FLIGHT)/.16)
+                self.create_image(*pt((100-sign*radius)*(1-u)+113*u,24*(1-u)-45*u),image=self.helmet_frames[0])
             for x,y in special.spears:
-                self.create_line(*pt(x,y-9),*pt(x,y+5),fill=GOLD,width=max(1,2*s))
-                self.create_polygon(*pt(x-2,y+3),*pt(x+2,y+3),*pt(x,y+10),fill=PAPER)
+                self.create_line(*pt(x,y-11),*pt(x,y+5),fill=GOLD,width=max(1,2.5*s))
+                self.create_polygon(*pt(x-2.5,y+3),*pt(x+2.5,y+3),*pt(x,y+12),fill=PAPER)
         for x,y,_,_ in m.stones:
             rect(x-2.5,y-2,x+2.5,y+2,fill="#b1a4aa",outline="")
             rect(x-2,y-2,x,y,fill=PAPER,outline="")
-        self.create_oval(*pt(m.x-4,m.y-4),*pt(m.x+4,m.y+4),outline=MINT,width=2,
-                         fill=MINT if m.time<m.invulnerable and phase else PAPER)
+        if m.time<m.invulnerable and phase:
+            self.create_oval(*pt(m.x-6,m.y-6),*pt(m.x+6,m.y+6),outline=MINT,width=2)
+        draw_king(self,*pt(m.x,m.y),12*s,True)
         if m.piece=="q" or special:
-            self.create_text(*pt(100,212),text="♥ "*m.hp+"♡ "*(3-m.hp),fill="#f57898",font=("Segoe UI",max(9,int(10*s)),"bold"))
+            self.create_text(*(pt(198,-29) if self.queen else pt(100,212)),anchor="e" if self.queen else "center",text="♥ "*m.hp+"♡ "*(3-m.hp),fill="#f57898",font=("Segoe UI",max(9,int(10*s)),"bold"))
         else:
             self.create_text(*pt(100,212),text="Уклоняйтесь стрелками или WASD",fill=MINT,font=("Segoe UI",max(7,int(7*s))))

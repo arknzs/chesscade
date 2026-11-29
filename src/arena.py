@@ -1,3 +1,4 @@
+from player_marker import draw_king
 import math
 import random
 import time
@@ -7,6 +8,11 @@ INK = "#101020"
 PAPER = "#f4edda"
 MINT = "#6feae6"
 GOLD = "#ffbd70"
+
+
+def frame_delay(start):
+    """Target 60 Hz including the time spent simulating and drawing."""
+    return max(1, round(1000 * (1/60 - (time.monotonic() - start))))
 
 
 def draw_danger_edges(canvas, x, y, scale, color=GOLD, inset=5):
@@ -158,9 +164,9 @@ class Arena(tk.Canvas):
                             return
             draw_danger_edges(self,ox,oy,scale,inset=6)
             cx,cy,r = ox+self.x*scale,oy+self.y*scale,6*scale
-            self.create_polygon(cx,cy-r,cx+r,cy,cx,cy+r,cx-r,cy,fill=MINT)
+            draw_king(self,cx,cy,2.4*r,True)
             label(h*.88,"До конца волны   %.1f с" % max(0,9-elapsed),12,GOLD)
             if elapsed >= 9:
                 self.done(True)
                 return
-        self.timer = self.after(16,self.tick)
+        self.timer = self.after(frame_delay(now),self.tick)

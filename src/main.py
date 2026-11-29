@@ -1,3 +1,4 @@
+import math
 import json
 from soundtrack import Soundtrack
 from capture_battle import CaptureArena, NAMES as CAPTURE_NAMES
@@ -17,7 +18,8 @@ from tkinter import filedialog
 
 import chess
 import chess.engine
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageDraw
+from queen_scene import QueenScene
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -25,13 +27,19 @@ LEVELS = {"Новичок": (0, .08), "Клубный": (7, .25), "Экспер�
 
 BOT_LOSS_LIMITS = {"Новичок": 3, "Клубный": 2, "Эксперт": 2, "Мастер": 1}
 
-def computer_move(board, level):
+from sunfish_player import SUNFISH_DEPTHS, sunfish_move
+
+ENGINES=("Stockfish","Sunfish")
+
+def computer_move(board, level, algorithm="Stockfish"):
+    if algorithm=="Sunfish":
+        return sunfish_move(board, SUNFISH_DEPTHS[level])
     skill, seconds = LEVELS[level]
     binary = Path(__file__).resolve().parent/"engine/stockfish.exe"
     with chess.engine.SimpleEngine.popen_uci(str(binary), creationflags=subprocess.CREATE_NO_WINDOW) as engine:
         engine.configure({"Skill Level":skill})
         return engine.play(board,chess.engine.Limit(time=seconds)).move.uci()
-from arena import Arena, GOLD, INK, MINT, PAPER
+from arena import Arena, frame_delay, GOLD, INK, MINT, PAPER
 from encounter import launch
 from link import Link, PORT
 from survival import Survival, DuelView
@@ -52,11 +60,40 @@ def label(parent, text, size=11, color=PAPER, bold=False):
                     justify="center", font=("Segoe UI",size,"bold" if bold else "normal"))
 
 
+class HomeButton(tk.Label):
+    def __init__(self,parent,title,command):
+        super().__init__(parent,text=title,bg="#493660",fg=PAPER,bd=0,
+                         padx=12,pady=8,font=("Segoe UI",10,"bold"),
+                         cursor="hand2",takefocus=True)
+        self.command=command
+        self.bind("<Button-1>",lambda _:self.invoke())
+        self.bind("<space>",lambda _:self.invoke())
+        self.bind("<FocusIn>",lambda _:self.configure(bg=MINT,fg=INK))
+        self.bind("<FocusOut>",lambda _:self.configure(bg="#493660",fg=PAPER))
+
+    def invoke(self):
+        self.command()
+
+
+def menu_focus(control):
+    colors={key:control.cget(key) for key in ("bg","fg","activebackground","activeforeground")}
+    if isinstance(control,tk.Radiobutton):colors["selectcolor"]=control.cget("selectcolor")
+    focused="#a0fff2" if colors["bg"]==MINT else MINT
+    def focus_in(_):
+        control.configure(bg=focused,fg=INK,activebackground=focused,activeforeground=INK)
+        if "selectcolor" in colors:control.configure(selectcolor=focused)
+    control.bind("<FocusIn>",focus_in,add="+")
+    control.bind("<FocusOut>",lambda _:control.configure(**colors),add="+")
+    control.configure(highlightthickness=0)
+    return control
+
+
 def button(parent, text, command, primary=False):
-    return tk.Button(parent, text=text, command=command, relief="flat", bd=0,
+    return menu_focus(tk.Button(parent, text=text, command=command, relief="flat", bd=0,
                      bg=MINT if primary else "#493660", fg=INK if primary else PAPER,
                      activebackground=GOLD, activeforeground=INK, cursor="hand2",
-                     padx=12, pady=7, font=("Segoe UI",10,"bold"))
+                     highlightthickness=2,highlightbackground=parent.cget("bg"),highlightcolor=MINT,
+                     padx=12, pady=7, font=("Segoe UI",10,"bold")))
 
 
 def text_block(parent,text,size=11,color=PAPER,width=650):
@@ -64,17 +101,18 @@ def text_block(parent,text,size=11,color=PAPER,width=650):
                     justify="center",wraplength=width,padx=14,pady=8)
 
 
-def option_picker(parent, value, options, columns):
+def option_picker(parent, value, options, columns, titles=None):
     panel=tk.Frame(parent,bg=CARD)
     for index,name in enumerate(options):
         row,col=divmod(index,columns)
         panel.columnconfigure(col,weight=1,uniform="options")
-        item=tk.Radiobutton(panel,text=name,variable=value,value=name,indicatoron=False,
+        item=tk.Radiobutton(panel,text=titles[name] if titles else name,variable=value,value=name,indicatoron=False,
                             relief="flat",offrelief="flat",overrelief="flat",bd=0,
                             bg=LINE,fg=PAPER,selectcolor="#68316e",
                             activebackground="#4f4167",activeforeground=MINT,
                             highlightthickness=1,highlightbackground=CARD,highlightcolor=MINT,
                             font=("Segoe UI",9),cursor="hand2",padx=4,pady=4)
+        menu_focus(item)
         item.grid(row=row,column=col,sticky="ew",padx=1,pady=1)
     return panel
 
@@ -111,14 +149,27 @@ class App:
         self.root = root
         root.title("Chesscade")
         root.iconbitmap(str(Path(__file__).with_name("chesscade.ico")))
-        with Image.open(Path(__file__).with_name("chesscade-logo.png")) as logo:
-            logo.thumbnail((292,75),Image.Resampling.LANCZOS)
-            self.logo=ImageTk.PhotoImage(logo,master=root)
+        logo_dir=Path(__file__).resolve().parent/"logo"
+        if not logo_dir.is_dir():
+            logo_dir=logo_dir.parent.parent/"logo"
+        self.brand_images=[]
+        self.banner_images=[]
+        for name, menu_size, banner_size in (
+            ("emblem",(108,108),(34,34)),
+            ("wordmark",(250,67),(112,34)),
+        ):
+            with Image.open(logo_dir/f"chesscade_{name}_grayscale.png") as asset:
+                image=asset.crop(asset.getchannel("A").getbbox())
+                for size, images in ((menu_size,self.brand_images),(banner_size,self.banner_images)):
+                    preview=image.copy()
+                    preview.thumbnail(size,Image.Resampling.LANCZOS)
+                    images.append(ImageTk.PhotoImage(preview,master=root))
         root.geometry("1050x735")
         root.minsize(825,650)
         root.configure(bg=INK)
         self.role = None
         self.level=tk.StringVar(value="Клубный")
+        self.algorithm=tk.StringVar(value="Stockfish")
         self.worker=ThreadPoolExecutor(max_workers=1)
         self.search=None
         self.mode = tk.StringVar(value=MODES[0])
@@ -152,6 +203,7 @@ class App:
         self.music_volume=tk.IntVar(value=self.music.volume)
         try:
             prefs=json.loads(self.config_path.read_text(encoding="utf8"))
+            self.algorithm.set(prefs["algorithm"] if prefs.get("algorithm") in ENGINES else "Sunfish" if "algorithm" in prefs else "Stockfish")
             if prefs.get("rate") in RATES:self.rate.set(prefs["rate"])
             for key,var in [("maze",self.circuit),("motion",self.motion),("capture",self.qte),("sprint",self.sprint),("undertale",self.undertale)]:
                 if type(prefs.get(key)) is bool:var.set(prefs[key])
@@ -168,8 +220,9 @@ class App:
         self.deadline = self.bot_at = float("inf")
         self.banner = tk.Frame(root,bg=INK)
         self.banner.pack(fill="x",padx=26,pady=(17,12))
-        label(self.banner,"◈",23,MINT,True).pack(side="left")
-        label(self.banner,"  Chesscade",18,PAPER,True).pack(side="left")
+        emblem,wordmark=self.banner_images
+        tk.Label(self.banner,image=emblem,bg=INK,bd=0).pack(side="left",padx=(0,8))
+        tk.Label(self.banner,image=wordmark,bg=INK,bd=0).pack(side="left")
         label(self.banner,"ШАХМАТЫ   /   АРКАДА",9,MUTED,True).pack(side="right")
         self.menu_page = None
         self.duel=None
@@ -197,12 +250,77 @@ class App:
         self.canvas.bind("<Button-1>",self.click)
         self.canvas.bind("<Button-3>",self.cancel_premove)
         root.bind("<Escape>",self.cancel_premove)
+        for key in ("Up","Down","Left","Right","Return","KP_Enter"):
+            root.bind_all(f"<{key}>",self.navigate_menu,add="+")
         self.lower = label(self.play,"○   Белые",12,PAPER,True)
         self.lower.pack(anchor="center",pady=(4,0))
         self.nav=PartyMenu(self.banner)
         self.home()
         root.protocol("WM_DELETE_WINDOW",self.close)
         root.after(50,self.poll)
+
+    def navigate_menu(self,event):
+        widget=event.widget
+        if isinstance(widget,(tk.Entry,tk.Text,tk.Menu)):
+            return
+        if isinstance(widget,tk.Canvas) and not isinstance(widget,(NeonCheck,VolumeSlider)) and widget is not self.canvas:
+            return
+        if isinstance(widget,VolumeSlider) and event.keysym in ("Left","Right"):
+            return
+        if isinstance(widget,NeonCheck) and event.keysym=="Return":
+            return
+
+        def controls(parent):
+            for child in parent.winfo_children():
+                if isinstance(child,tk.Toplevel) or not child.winfo_viewable():
+                    continue
+                if isinstance(child,(tk.Button,tk.Radiobutton,HomeButton,NeonCheck,VolumeSlider)):
+                    if str(child.cget("state"))!="disabled":
+                        yield child
+                else:
+                    yield from controls(child)
+
+        scope=widget.grab_current() or widget.winfo_toplevel()
+        if self.menu_page and scope is self.root:
+            items=list(controls(self.menu_page))+list(controls(self.banner))
+        else:
+            items=list(controls(scope))
+        if not items:
+            return
+        if event.keysym in ("Return","KP_Enter"):
+            if scope is not self.root and scope is not self.arena and event.keysym=="Return":
+                return
+            if widget not in items:
+                items[0].focus_set()
+            elif isinstance(widget,NeonCheck):
+                widget.toggle(event)
+            elif isinstance(widget,(tk.Button,tk.Radiobutton,HomeButton)):
+                widget.invoke()
+            return "break"
+        if widget not in items:
+            items[0].focus_set()
+            return "break"
+
+        horizontal=event.keysym in ("Left","Right")
+        sign=1 if event.keysym in ("Down","Right") else -1
+        def center(control):
+            x=control.winfo_rootx()+control.winfo_width()/2
+            y=control.winfo_rooty()+control.winfo_height()/2
+            return (x,y) if horizontal else (y,x)
+        origin,cross=center(widget)
+        candidates=[]
+        for item in items:
+            if item is widget:
+                continue
+            axis,lateral=center(item)
+            distance=sign*(axis-origin)
+            if distance>2:
+                candidates.append((distance+2*abs(lateral-cross),item))
+        if candidates:
+            min(candidates,key=lambda candidate:candidate[0])[1].focus_set()
+        elif len(items)>1:
+            items[(items.index(widget)+sign)%len(items)].focus_set()
+        return "break"
 
     def alert(self,title,text):
         self.dialog(title,text,"OK")
@@ -240,14 +358,25 @@ class App:
         actions.columnconfigure(3 if cancel else 2,weight=1)
         if cancel:
             button(actions,"Отмена",win.destroy).grid(row=0,column=1,padx=4)
-        win.bind("<Return>",lambda _:confirm())
+        win.bind("<Return>",lambda e: e.widget.invoke() if isinstance(e.widget,tk.Button) else confirm())
         win.bind("<Escape>",lambda _:win.destroy())
         win.update_idletasks()
         win.geometry("+%d+%d"%(self.root.winfo_rootx()+40,self.root.winfo_rooty()+65))
+        self.reveal_dialog(win)
         win.grab_set()
         (entry or okay).focus_set()
         self.root.wait_window(win)
         return result
+
+    def reveal_dialog(self,window):
+        if not self.motion.get():
+            return
+        start=time.monotonic()
+        def fade():
+            t=min(1,(time.monotonic()-start)/.16)
+            window.attributes("-alpha",.82+.18*t*t*(3-2*t))
+            if t<1:window.after(15,fade)
+        fade()
 
     def transition(self,page=None):
         if getattr(self,"transition_job",None) is not None:
@@ -258,11 +387,11 @@ class App:
             return
         started=time.monotonic()
         def animate():
-            t=min(1,(time.monotonic()-started)/.18)
-            remaining=(1-t)**3
-            self.root.attributes("-alpha",1-.12*remaining)
+            t=min(1,(time.monotonic()-started)/.25)
+            remaining=1-t*t*(3-2*t)
+            self.root.attributes("-alpha",1-.075*remaining)
             if page is not None and page.winfo_exists():
-                page.place_configure(y=round(10*remaining))
+                page.place_configure(y=round(6*remaining))
             self.transition_job=self.root.after(15,animate) if t<1 else None
         animate()
 
@@ -313,9 +442,13 @@ class App:
         self.menu_backdrop(page)
         menu=tk.Frame(page,bg=CARD,padx=28,pady=22,highlightbackground="#493660",highlightthickness=1)
         menu.place(relx=.5,rely=.5,anchor="center")
-        tk.Label(menu,image=self.logo,bg=CARD,bd=0).pack(pady=(0,16))
+        emblem=self.brand_images[0]
+        tk.Label(menu,image=emblem,bg=CARD,bd=0).pack(fill="x",ipadx=66,pady=(0,14))
         for title,action in [("Новая партия",self.setup),("Выбрать бой",self.catalog),("Практика",self.drills),("Настройки",self.settings),("Выход",self.close)]:
-            button(menu,title,action,action==self.setup).pack(fill="x",pady=4)
+            item=HomeButton(menu,title,action)
+            item.pack(fill="x",pady=4)
+            if action==self.setup:
+                item.bind("<Map>",lambda event:event.widget.focus_set())
 
         audio=tk.Frame(page,bg=CARD,padx=12,pady=9,highlightbackground="#493660",highlightthickness=1)
         audio.place(relx=1,x=-16,y=16,anchor="ne")
@@ -346,6 +479,8 @@ class App:
         timing.pack(fill="x")
         label(timing,"Частота случайных испытаний",11,MINT,True).pack(anchor="w",pady=(0,5))
         option_picker(timing,self.rate,RATES,6).pack(fill="x")
+        label(timing,"Шахматный соперник",10,MINT,True).pack(anchor="w")
+        option_picker(timing,self.algorithm,ENGINES,2).pack(fill="x")
 
         options=tk.Frame(card,bg=CARD)
         options.pack(fill="x",pady=(10,8))
@@ -380,7 +515,7 @@ class App:
             self.alert("Варианты QTE","Выберите хотя бы одно испытание.")
             return
         self.config_path.parent.mkdir(parents=True,exist_ok=True)
-        self.config_path.write_text(json.dumps(dict(rate=self.rate.get(),capture=self.qte.get(),maze=self.circuit.get(),motion=self.motion.get(),sprint=self.sprint.get(),undertale=self.undertale.get(),variants=[i for i,v in enumerate(self.variants) if v.get()])),encoding="utf8")
+        self.config_path.write_text(json.dumps(dict(algorithm=self.algorithm.get(),rate=self.rate.get(),capture=self.qte.get(),maze=self.circuit.get(),motion=self.motion.get(),sprint=self.sprint.get(),undertale=self.undertale.get(),variants=[i for i,v in enumerate(self.variants) if v.get()])),encoding="utf8")
         self.home()
 
     def retry_toggle(self,page,command=None):
@@ -393,7 +528,7 @@ class App:
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
         self.retry_toggle(page)
         trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
-        trials.extend((("primal",piece),"Праймал · "+name) for piece,name in CAPTURE_NAMES.items())
+        trials.extend((("primal",piece),"Праймал "+name.lower()) for piece,name in CAPTURE_NAMES.items())
         grid=tk.Frame(page,bg=CARD)
         grid.pack(fill="x")
         for i,(key,name) in enumerate(trials):
@@ -447,7 +582,7 @@ class App:
                 self.drill_result(key,name,1 not in outcome,from_catalog)
             else:
                 view.paint(model.snapshot())
-                self.drill_job=self.root.after(30 if isinstance(model,Survival) else 16,tick)
+                self.drill_job=self.root.after(frame_delay(now),tick)
         self.drill_job=self.root.after(16,tick)
 
     def drill_result(self,key,name,success,from_catalog=False,scores=None):
@@ -549,13 +684,15 @@ class App:
         label(self.side,"Новая партия",20,PAPER,True).pack(anchor="center")
         self.section("РЕЖИМ ИГРЫ")
         for name in MODES:
-            tk.Radiobutton(self.side,text=name,variable=self.mode,value=name,command=self.setup,indicatoron=False,
+            menu_focus(tk.Radiobutton(self.side,text=name,variable=self.mode,value=name,command=self.setup,indicatoron=False,
                            bg=LINE,fg=PAPER,selectcolor="#68316e",activebackground="#4f4167",
                            activeforeground=PAPER,relief="flat",bd=0,anchor="center",padx=10,pady=2,
-                           cursor="hand2",font=("Segoe UI",10)).pack(fill="x",pady=1)
+                           cursor="hand2",font=("Segoe UI",10),highlightthickness=2,
+                           highlightbackground=CARD,highlightcolor=MINT)).pack(fill="x",pady=1)
         if self.mode.get()==MODES[0]:
-            self.section("СЛОЖНОСТЬ · STOCKFISH 19")
-            option_picker(self.side,self.level,LEVELS,2).pack(fill="x")
+            sunfish=self.algorithm.get()=="Sunfish"
+            self.section("СЛОЖНОСТЬ · SUNFISH" if sunfish else "СЛОЖНОСТЬ · STOCKFISH 19")
+            option_picker(self.side,self.level,LEVELS,2, {name:f"{name} · {depth}" for name,depth in SUNFISH_DEPTHS.items()} if sunfish else None).pack(fill="x")
         self.section("ЧАСТОТА БОЁВ")
         option_picker(self.side,self.rate,RATES,3).pack(fill="x")
         NeonCheck(self.side,"QTE при взятии",self.qte).pack(fill="x",pady=(6,3))
@@ -729,7 +866,9 @@ class App:
         elif self.active_event != event["id"]:
             self.clear_event()
             self.active_event = event["id"]
-            if event["kind"]=="offer":
+            if event["kind"] in ("surrender_prompt","recovery","queen_laugh"):
+                self.show_recovery(event)
+            elif event["kind"]=="offer":
                 frame=tk.Frame(self.surface,bg=CARD,padx=16,pady=15)
                 self.arena=frame
                 frame.place(relx=.5,rely=.5,anchor="center")
@@ -789,6 +928,111 @@ class App:
         self.premove=None
         self.selected=None
         self.draw()
+
+    def show_recovery(self,event):
+        side=event["side"]
+        ident=event["id"]
+        def respond(ok):
+            if self.active_event!=ident:return
+            if self.role=="guest":
+                self.link.outbox.put(dict(type="recovery",id=ident,ok=ok))
+            elif self.game.recovery(side,ident,ok):
+                self.schedule()
+                self.publish()
+        if event["kind"]=="queen_laugh":
+            view=self.arena=tk.Canvas(self.surface,bg=INK,highlightthickness=0)
+            view.place(relwidth=1,relheight=1)
+            queen=QueenScene(not side)
+            frames=[]
+            for mouth in (0,1,2,1):
+                face=queen.poses[67].crop((52,14,95,65))
+                ImageDraw.Draw(face).ellipse((26,34,29,34+mouth),fill="#312934")
+                frames.append(ImageTk.PhotoImage(face.resize((172,204),Image.Resampling.NEAREST),master=view))
+            glyphs={"H":("101","101","111","101","101"),
+                    "A":("010","101","111","101","101"),
+                    "-":("000","000","111","000","000")}
+            speech=[]
+            for word in ("HA","HA-HA"):
+                sprite=Image.new("RGBA",(4*len(word)-1,5))
+                for col,char in enumerate(word):
+                    for row,line in enumerate(glyphs[char]):
+                        for x,bit in enumerate(line):
+                            if bit=="1":sprite.putpixel((4*col+x,row),(255,247,236,255))
+                speech.append(ImageTk.PhotoImage(sprite.resize((sprite.width*3,15),Image.Resampling.NEAREST),master=view))
+            started=time.monotonic()
+            def laugh():
+                if self.active_event!=ident:return
+                now=time.monotonic()
+                elapsed=now-started
+                beat=elapsed/.32
+                cx,cy=view.winfo_width()/2,view.winfo_height()/2
+                bob=-6*math.sin(math.pi*beat)**2
+                view.delete("all")
+                view.create_image(cx,cy+bob,image=frames[int(beat*4)%4])
+                for burst in range(5):
+                    age=elapsed-(burst+.25)*.32
+                    if 0<=age<.65:
+                        # Mouth at (28,35) in the 43x51 portrait, shown at 4x.
+                        x=cx+26+min(125,cx*.55)*age/.65
+                        y=cy+38-3-80*age-50*age*age
+                        view.create_image(x,y,image=speech[burst%2],anchor="w")
+                if elapsed<1.8:view.after(frame_delay(now),laugh)
+                elif self.role!="guest":respond(True)
+            laugh()
+            return
+        if self.role!="local" and side!=(self.role!="guest"):
+            self.wait_overlay("Соперник решает судьбу партии")
+            return
+        if event["kind"]=="surrender_prompt":
+            panel=self.arena=tk.Toplevel(self.root,bg=CARD,padx=24,pady=18)
+            panel.withdraw()
+            panel.transient(self.root)
+            panel.title("Последнее сердце")
+            panel.resizable(False,False)
+            label(panel,"УЖЕ СДАЕШЬСЯ?!",20,PAPER,True).pack()
+            label(panel,"Белые" if side else "Чёрные",11,MINT).pack()
+            actions=tk.Frame(panel,bg=CARD)
+            actions.pack(pady=(12,0))
+            def choose(surrender):
+                yes.configure(state="disabled")
+                no.configure(state="disabled")
+                respond(surrender)
+            yes=button(actions,"Да",lambda:choose(True))
+            no=button(actions,"Нет",lambda:choose(False),True)
+            yes.pack(side="left",padx=8)
+            no.pack(side="left",padx=8)
+            panel.protocol("WM_DELETE_WINDOW",lambda:no.invoke())
+            panel.update_idletasks()
+            x=self.root.winfo_rootx()+(self.root.winfo_width()-panel.winfo_reqwidth())//2
+            y=self.root.winfo_rooty()+(self.root.winfo_height()-panel.winfo_reqheight())//2
+            panel.geometry(f"{x:+d}{y:+d}")
+            self.reveal_dialog(panel)
+            panel.deiconify()
+            panel.lift()
+            panel.grab_set()
+            no.focus_set()
+            return
+        trial=event["trials"][event["index"]]
+        model=(RAIDS[trial][1](event["seed"],practice=True) if trial in RAIDS else Survival(event["seed"],True,practice=True))
+        if isinstance(model,Survival):model.pattern=trial
+        if trial in RAIDS:self.raid_music=RAIDS[trial][0]
+        view=self.arena=DuelView(self.surface,"practice")
+        view.sprint=event.get("sprint",True)
+        previous=time.monotonic()
+        def tick():
+            nonlocal previous
+            if self.active_event!=ident:return
+            now=time.monotonic()
+            dt=min(.055,now-previous)
+            previous=now
+            dead=model.step(dt,((0,0),view.direction(True)))
+            if 1 in dead or model.complete or (trial<4 and model.elapsed>=15):
+                respond(1 not in dead)
+                return
+            view.paint(model.snapshot())
+            view.create_text(10,10,anchor="nw",text=f"Возвращение · {event['index']+1}/3",fill=MINT)
+            view.after(frame_delay(now),tick)
+        view.after(16,tick)
 
     def send_move(self,move):
         if self.role=="guest":
@@ -957,7 +1201,10 @@ class App:
                 elif self.role=="guest" and typ=="frame":
                     self.arena.paint(data["frame"])
             if self.role=="host":
-                if typ=="ready" and not self.game:
+                if typ=="recovery" and self.game and self.game.event and self.game.event["kind"]!="queen_laugh" and type(data.get("ok")) is bool and self.game.recovery(False,data.get("id"),data["ok"]):
+                    self.schedule()
+                    self.publish()
+                elif typ=="ready" and not self.game:
                     self.begin(bool(self.external_path and data.get("external") is True),data.get("undertale") is True)
                 elif typ=="action" and self.game and data.get("fen")==self.game.board.fen() and self.game.action(False,data.get("kind")):
                     self.publish()
@@ -980,6 +1227,7 @@ class App:
             self.alert("Сетевой стол",data)
 
     def poll(self):
+        frame_start=time.monotonic()
         try:
             self.music.tick(external=self.proc is not None,raid=self.raid_music)
             while self.link:
@@ -1037,11 +1285,11 @@ class App:
                 elif not g.event and now>=self.deadline:
                     g.challenge("maze" if self.circuit.get() and random.randrange(3)==0 else "external" if g.external and random.randrange(2)==0 else "arena")
                     self.publish()
-                elif self.role=="bot" and not g.board.turn and now>=self.bot_at and not (g.event and g.event["kind"]=="mate"):
+                elif self.role=="bot" and not g.board.turn and now>=self.bot_at and (not g.event or g.event["kind"] in ("qte","capture_boss","external")):
                     if g.event: self.finish(random.random()<.82)
                     else:
                         if self.search is None:
-                            self.search=self.worker.submit(computer_move,g.board.copy(),self.level.get())
+                            self.search=self.worker.submit(computer_move,g.board.copy(),self.level.get(),self.algorithm.get())
                         elif self.search.done():
                             move=self.search.result()
                             self.search=None
@@ -1051,7 +1299,7 @@ class App:
             self.reset()
             self.alert("Ошибка партии",str(exc))
         finally:
-            self.root.after(20 if self.maze_active or self.raid_music else 50,self.poll)
+            self.root.after(frame_delay(frame_start) if self.duel else 50,self.poll)
 
     def leave(self):
         if self.state["result"] or self.ask("Завершить партию?","Вернуться к настройкам и закрыть текущую партию?"):

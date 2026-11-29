@@ -95,6 +95,7 @@ def paint_maze(canvas,frame):
         a,b=ox+(x+.5)*unit,oy+(y+.5)*unit
         canvas.create_oval(a-2,b-2,a+2,b+2,fill="#ff3994",outline="")
     for i,(x,y) in enumerate(frame["cells"]):
+        if canvas.role in ("practice","bot") and not i:continue
         a,b=ox+(x+.5)*unit,oy+(y+.5)*unit;r=unit*(.26 if i else .38)
         canvas.create_polygon(a,b-r,a+r,b,a,b+r,a-r,b,fill=("#7b55ff","#c6fff4")[i])
     canvas.create_text(w/2,19,text="Лабиринт   ·   %d с   |   Белые %d   /   Чёрные %d"%(frame["seconds"],*frame["scores"][::-1]),fill="white",font=("Segoe UI",12,"bold"))

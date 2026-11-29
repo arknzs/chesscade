@@ -20,7 +20,7 @@ $musicArgs = @()
 Get-ChildItem -File -Filter 'ambient*.wav' | ForEach-Object {
     $musicArgs += @('--add-data', ($_.Name + ';music'))
 }
-python -m PyInstaller @musicArgs --add-data "pirates-ambient.wav;music" --add-data "knight-ambient.wav;music" --noconfirm --clean --onefile --windowed --distpath build/package --name Chesscade --add-data "src/engine;engine" --icon src/chesscade.ico --add-data "src/ChesscadeEncounter.class;." --add-data "src/chesscade.ico;." --add-data "src/chesscade-logo.png;." --add-data "licenses;licenses" src/main.py
+python -m PyInstaller @musicArgs --add-data "pirates-ambient.wav;music" --add-data "knight-ambient.wav;music" --noconfirm --clean --onefile --windowed --distpath build/package --name Chesscade --add-data "src/engine;engine" --icon src/chesscade.ico --add-data "src/ChesscadeEncounter.class;." --add-data "src/chesscade.ico;." --add-data "logo;logo" --add-data "src/queen_atlas.png;." --add-data "src/regular_queen.png;." --add-data "src/player-kings.png;." --add-data "licenses;licenses" src/main.py
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 python tools/installer.py
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
