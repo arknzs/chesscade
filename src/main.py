@@ -1,3 +1,5 @@
+from courtyard_menu import Courtyard
+from training_hall import TrainingHall
 from draughts_arena import DraughtsArena
 from draughts_board import DraughtsBoard
 from capture_art import portrait
@@ -58,6 +60,9 @@ PIRATE_PATTERN=len(WAVE_NAMES)
 KNIGHT_PATTERN=PIRATE_PATTERN+1
 RAIDS={PIRATE_PATTERN:("pirates",PirateRaid),KNIGHT_PATTERN:("knight",KnightRaid)}
 TRIAL_NAMES=(*WAVE_NAMES,PIRATE_TITLE,KNIGHT_TITLE)
+GUEST_DUELS=[("Toriel","toriel"),("Papyrus","papyrus"),("Sans","sans"),
+                 ("Asgore","asgore"),("Undyne","undyne"),("Undyne the Undying","undying"),
+                 ("Muffet","muffet"),("Mettaton EX","ex"),("Mettaton NEO","neo"),("Asriel","asriel")]
 MODES = ["С компьютером", "Вдвоём за доской", "Создать LAN-стол", "Войти по IP"]
 RATES={"Очень редко":(52,68),"Редко":(42,58),"Обычно":(32,48),"Часто":(22,38),"Очень часто":(12,28),"Выкл.":(0,0)}
 
@@ -455,19 +460,20 @@ class App:
         else:
             glow.bind("<Configure>",lambda _:paint(0))
 
+    def palace_open(self):
+        folder=self.config_path.parent/"practice-wins"
+        bosses=[*RAIDS,*CAPTURE_NAMES,*(("primal",p) for p in CAPTURE_NAMES)]
+        return self.config_path.with_name("draughts-unlocked").is_file() or all((folder/self.boss_stamp(k)).is_file() for k in bosses)
+
     def home(self):
         page=self.page(None)
-        self.menu_backdrop(page)
-        menu=tk.Frame(page,bg=CARD,padx=28,pady=22,highlightbackground="#493660",highlightthickness=1)
-        menu.place(relx=.5,rely=.5,anchor="center")
-        emblem=self.brand_images[0]
-        tk.Label(menu,image=emblem,bg=CARD,bd=0).pack(fill="x",ipadx=66,pady=(0,14))
-        for title,action in [("Новая партия",self.setup),("Выбрать бой",self.catalog),("Практика",self.drills),("Шашки",self.checkers),("Настройки",self.settings),("Выход",self.close)]:
-            item=HomeButton(menu,title,action)
-            item.pack(fill="x",pady=4)
-            if action==self.setup:
-                item.bind("<Map>",lambda event:event.widget.focus_set())
-
+        page.configure(padx=0,pady=0)
+        self.courtyard=Courtyard(page,(self.setup,self.catalog,self.drills,self.checkers),
+                                 getattr(self,"courtyard_position",.5),
+                                 lambda x:setattr(self,"courtyard_position",x),self.palace_open)
+        gear=button(page,"⚙",self.settings)
+        gear.configure(font=("Segoe UI Symbol",20),padx=9,pady=1)
+        gear.place(x=16,y=16)
         audio=tk.Frame(page,bg=CARD,padx=12,pady=9,highlightbackground="#493660",highlightthickness=1)
         audio.place(relx=1,x=-16,y=16,anchor="ne")
         def update_audio(*_):
@@ -607,12 +613,10 @@ class App:
         if self.config_path.with_name("draughts-unlocked").is_file():
             self.draughts_table()
             return
-        if self.checkers_presses>=13:
-            self.checkers_queen()
-            return
-        folder=self.config_path.parent/"practice-wins"
-        bosses=[*RAIDS,*CAPTURE_NAMES,*(("primal",p) for p in CAPTURE_NAMES)]
-        if not all((folder/self.boss_stamp(k)).is_file() for k in bosses):
+        if not self.palace_open():
+            if self.checkers_presses>=13:
+                self.checkers_queen()
+                return
             self.checkers_presses+=1
             clues={11:"возможно королева что-то знает про шашки....",
                    12:"королева наверняка знает куда делись шашки",
@@ -673,14 +677,27 @@ class App:
                                       seed=random.randrange(1000000),sprint=self.sprint.get()),finish)
 
     def drills(self):
+        page=self.page("Тренировочный зал")
+        page.configure(padx=0,pady=0)
+        self.nav.add_command(label="Главное меню",command=self.home)
+        pieces=list(CAPTURE_NAMES.items())
+        opponents=[(k,k,n) for k,n in pieces]
+        opponents.extend(("primal-"+k,("primal",k),"Праймал "+n.lower()) for k,n in pieces)
+        opponents.extend([("pirate",PIRATE_PATTERN,PIRATE_TITLE),("knight",KNIGHT_PATTERN,KNIGHT_TITLE)])
+        controls=tk.Frame(page,bg=CARD)
+        controls.pack(side="bottom",fill="x")
+        button(controls,"← Во двор",self.home).pack(side="left")
+        button(controls,"Испытания QTE",self.trial_list).pack(side="right")
+        label(controls,"WASD / стрелки · ходить     E / Enter · взаимодействовать",10,MUTED).pack(pady=7)
+        TrainingHall(page,opponents,self.run_drill,self.home,
+                     getattr(self,"hall_x",.14),lambda x:setattr(self,"hall_x",x))
+
+    def trial_list(self):
         page=self.page("Практика")
         self.nav.add_command(label="Главное меню",command=self.home)
         label(page,"Практика QTE",24,PAPER,True).pack(anchor="center")
         text_block(page,"Стрелки или WASD · Shift для ускорения",11,MINT).pack(anchor="center",pady=8)
-        trials=[*enumerate(TRIAL_NAMES),("maze","Лабиринт"),*CAPTURE_NAMES.items()]
-        trials.extend((("primal",piece),"Праймал "+name.lower()) for piece,name in CAPTURE_NAMES.items())
-        if self.config_path.with_name("draughts-unlocked").is_file():
-            trials.append(("draughts","Шашечный король"))
+        trials=[*enumerate(WAVE_NAMES),("maze","Лабиринт")]
         self.fight_tiles(page,trials,self.run_drill,avatars=True)
         self.retry_toggle(page)
         button(page,"← Главное меню",self.home).pack(anchor="center",pady=14)
@@ -813,9 +830,7 @@ class App:
         label(page,"Выбрать бой",24,PAPER,True).pack(anchor="center")
         if note:
             text_block(page,note,12,GOLD).pack(anchor="center")
-        groups=[("Undertale Boss Fight",[("Toriel","toriel"),("Papyrus","papyrus"),("Sans","sans"),
-                 ("Asgore","asgore"),("Undyne","undyne"),("Undyne the Undying","undying"),
-                 ("Muffet","muffet"),("Mettaton EX","ex"),("Mettaton NEO","neo"),("Asriel","asriel")])]
+        groups=[("Undertale Boss Fight",GUEST_DUELS)]
         for heading,items in groups:
             label(page,heading,12,MINT,True).pack(anchor="center",pady=(6,3))
             self.fight_tiles(page,[(key,name) for name,key in items],self.practice)

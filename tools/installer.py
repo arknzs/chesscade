@@ -1,12 +1,13 @@
 """Build the per-user x64 MSI using the Windows Installer API in Python 3.12."""
 from pathlib import Path
+import sys
 import msilib as msi
 from msilib import schema, sequence
 
 root = Path(__file__).resolve().parents[1]
 dist = root / "build/package"
 db = msi.init_database(str(dist/"Chesscade-Setup.msi"), schema, "Chesscade",
-                       "{D8D4B561-DD6F-46EA-8CAA-35D80187C56B}", "2.1.34", "Chesscade")
+                       "{D8D4B561-DD6F-46EA-8CAA-35D80187C56B}", sys.argv[1], "Chesscade")
 msi.add_data(db, "Property", [("INSTALLLEVEL","1"), ("ARPNOMODIFY","1"), ("LimitUI","1")])
 for table in sequence.tables:
     rows = [row for row in getattr(sequence,table) if row[2] > 0]

@@ -8,7 +8,7 @@ FILES = {"Chesscade.exe", "Chesscade-Setup.msi"}
 
 
 def package_version(folder):
-    if {p.name for p in folder.iterdir()} != FILES:
+    if {p.name for p in folder.iterdir()} not in (FILES, FILES | {"Chesscade-Setup.exe"}):
         raise ValueError(f"Unexpected package contents: {folder}")
     db = msilib.OpenDatabase(str(folder / "Chesscade-Setup.msi"), msilib.MSIDBOPEN_READONLY)
     view = db.OpenView("SELECT `Value` FROM `Property` WHERE `Property`='ProductVersion'")
@@ -22,8 +22,8 @@ def package_version(folder):
 
 def discard(folder):
     package_version(folder)
-    for name in FILES:
-        (folder / name).unlink()
+    for artifact in folder.iterdir():
+        artifact.unlink()
     folder.rmdir()
 
 
